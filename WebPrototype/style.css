@@ -116,9 +116,14 @@ body {
 #board {
     flex: 1;
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
-    grid-template-rows: 1fr 1fr 1fr;
-    gap: 1px;
+    /* Content-sized tracks, centered: piles and corner King foundations
+       sit close to the central cross instead of spreading across the
+       whole viewport. Tracks still grow if a tableau fans long. */
+    grid-template-columns: auto auto auto;
+    grid-template-rows: auto auto auto;
+    justify-content: center;
+    align-content: center;
+    gap: 14px;
     padding: 18px 6px 6px;
 }
 
@@ -802,7 +807,7 @@ body {
     
     #board {
         padding: 16px 6px 6px;
-        gap: 1px;
+        gap: 10px;
     }
     
     .toolbar-btn .btn-label {
