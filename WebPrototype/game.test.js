@@ -94,4 +94,22 @@ assert.strictEqual(game.completedPiles.length, 8, 'redo re-completes the sequenc
 assert.ok(game.isGameWon, 'still won after redo');
 console.log('ok - undo/redo across a completion is consistent');
 
+// --- Card faces: every generated SVG path must exist on disk ---
+// (Regression: path missed the nested SVG-cards-1.3 folder, so all
+// face-up cards showed broken images with alt text.)
+const pathMatch = src.match(/const svgPath = `([^`]+)`;/);
+assert.ok(pathMatch, 'svgPath template found in game.js');
+const rankMap = { A: 'ace', J: 'jack', Q: 'queen', K: 'king' };
+for (const suit of ['hearts', 'diamonds', 'clubs', 'spades']) {
+    for (const rank of UP) {
+        const fileNameRank = rankMap[rank] || rank;
+        const rel = pathMatch[1]
+            .replace('${fileNameRank.toLowerCase()}', fileNameRank.toLowerCase())
+            .replace('${card.suit.toLowerCase()}', suit);
+        assert.ok(fs.existsSync(path.join(__dirname, rel)),
+            `card face exists: ${rel}`);
+    }
+}
+console.log('ok - all 52 card-face SVG paths resolve to files on disk');
+
 console.log('\nAll Kloudio web regression tests passed.');

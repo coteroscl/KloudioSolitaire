@@ -589,7 +589,7 @@ function createCardEl(card, cardIndex = 0) {
     if (card.faceUp) {
         const rankMap = { 'A': 'ace', 'J': 'jack', 'Q': 'queen', 'K': 'king' };
         const fileNameRank = rankMap[card.rank] || card.rank;
-        const svgPath = `assets/Cards/SVG-cards-1.3/${fileNameRank.toLowerCase()}_of_${card.suit.toLowerCase()}.svg`;
+        const svgPath = `assets/Cards/SVG-cards-1.3/SVG-cards-1.3/${fileNameRank.toLowerCase()}_of_${card.suit.toLowerCase()}.svg`;
         
         el.innerHTML = `
             <div class="card-face">

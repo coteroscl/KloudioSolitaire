@@ -647,9 +647,15 @@ body {
     margin-top: 0 !important;
 }
 
-/* South (Fan DOWN): visible card is index 2 (bottom) */
+/* South (Fan DOWN): visible card is index 2 (bottom).
+   Height must grow with the fan like North (#tableau-0); the fixed
+   pile height from #cell-s .pile made the cards overflow upward
+   over the reserve and downward over the stock area. */
 #tableau-1 {
     flex-direction: column;
+    justify-content: flex-start !important;
+    min-height: var(--card-width) !important;
+    height: auto !important;
 }
 
 #board #cell-s #tableau-1 .card+.card {
