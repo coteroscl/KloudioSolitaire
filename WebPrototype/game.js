@@ -170,8 +170,6 @@ const game = {
     lastDrawStackIndex: -1,
     startTime: Date.now(),
     currentHint: null,
-    peeksLeft: 3,
-    isPeekActive: false,
     hasStarted: false,
     lastMoveTime: 0,
     hintCooldown: 2000, // 2 seconds Strategic Pause
@@ -191,8 +189,6 @@ const game = {
         this.lastDrawStackIndex = -1;
         this.startTime = Date.now();
         this.currentHint = null;
-        this.peeksLeft = 3;
-        this.isPeekActive = false;
         
         if (!seed) {
             this.currentSeed = Math.floor(Math.random() * 1000000);
@@ -456,20 +452,6 @@ const game = {
         return total === 0;
     },
 
-    // ---- Win / Game Over / Strategic Logic ----
-    isPeekAllowed() {
-        // A peek is alive only while the fork it informs can still be
-        // taken: game running, peeks left, and a real choice to make.
-        // It disappears as soon as the fork is gone or the game ends.
-        if (!this.hasStarted || this.peeksLeft <= 0) return false;
-        if (this.isGameWon || this.checkGameOver()) return false;
-
-        // Peek is only strategically useful if there is a choice to be made.
-        // If there are 0 or 1 hints available, the player has no options, so peeking is disabled.
-        const hints = this.calculateHints();
-        return hints.length >= 2;
-    },
-
     checkGameOver() {
         if (this.stockpile.length || this.currentPhase <= 4) return false;
         // Check all possible moves
@@ -692,16 +674,7 @@ function renderPile(el, cards, cascade = false, fanLayout = null) {
     }
 
     cards.forEach((card, i) => {
-        let cardEl;
-
-        // Integrated Peek Logic (Supports Batch Reveal - Issue 4)
-        if (card.isPeeked) {
-            const peekedCard = { ...card, faceUp: true };
-            cardEl = createCardEl(peekedCard, cascade ? i : 0);
-            cardEl.classList.add('peek-reveal');
-        } else {
-            cardEl = createCardEl(card, cascade ? i : 0);
-        }
+        const cardEl = createCardEl(card, cascade ? i : 0);
 
         if (cascade && fanLayout) {
             const playable = i >= fanLayout.firstPlayableIndex;
@@ -737,10 +710,7 @@ function renderAll() {
     // Reserves
     for (let i = 0; i < 4; i++) {
         const el = document.getElementById(`reserve-${i}`);
-        el.onclick = () => {
-            if (game.isPeekActive) handlePileClick(`reserve-${i}`);
-            else game.flipReserve(i);
-        };
+        el.onclick = () => { game.flipReserve(i); };
         el.style.cursor = game.tableaus[i].length === 0 && game.reserves[i].length > 0 ? 'pointer' : 'default';
         renderPile(el, game.reserves[i]);
         // Count badge: reserves are face-down, so show how many cards
@@ -802,22 +772,6 @@ function renderAll() {
 
     document.getElementById('phase-display').textContent =
         game.currentPhase <= 4 ? `Phase: ${game.currentPhase}/4` : 'All Phases Done';
-
-    // Peek count & state: the button is present, gold and pulsing only
-    // while a peek is alive (fork available, game running, peeks left).
-    // When the fork disappears or the game ends, it disappears too and
-    // any armed peek is cancelled.
-    const peekBtn = document.getElementById('btn-peek');
-    const peekAvailable = game.isPeekAllowed();
-    if (!peekAvailable) game.isPeekActive = false;
-    document.getElementById('peek-count').textContent = game.peeksLeft;
-    peekBtn.disabled = !peekAvailable;
-    peekBtn.classList.toggle('peek-available', peekAvailable);
-    peekBtn.classList.toggle('peek-unavailable', !peekAvailable);
-    peekBtn.classList.toggle('active', peekAvailable && game.isPeekActive);
-    peekBtn.title = peekAvailable
-        ? "Strategic Fork Detected: Peek is available."
-        : "No strategic choice required right now.";
 
     // Seed Display
     const seedDisplay = document.getElementById('seed-display');
@@ -1075,12 +1029,9 @@ function bindDragEvents() {
         };
     });
 
-    // Stockpile click to draw (or to peek, while a peek is armed)
+    // Stockpile click to draw
     const stockEl = document.getElementById('stockpile');
-    stockEl.onclick = () => {
-        if (game.isPeekActive) handlePileClick('stockpile');
-        else { game.drawCard(); renderAll(); }
-    };
+    stockEl.onclick = () => { game.drawCard(); renderAll(); };
     stockEl.style.cursor = 'pointer';
 }
 
@@ -1280,34 +1231,10 @@ document.getElementById('btn-undo').onclick = () => { game.undo(); renderAll(); 
 document.getElementById('btn-redo').onclick = () => { game.redo(); renderAll(); };
 document.getElementById('btn-hint').onclick = () => { showHint(); };
 
-// Peek button: only arms while a peek is actually alive.
-document.getElementById('btn-peek').onclick = () => {
-    if (game.isPeekAllowed()) {
-        game.isPeekActive = !game.isPeekActive;
-    } else {
-        game.isPeekActive = false;
-    }
-    renderAll();
-};
-
 // Tableau fans re-compress when the playing area changes size.
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('resize', () => { if (game.hasStarted) renderAll(); });
 }
-
-// Add click listeners to piles for peeking (Direct Integration)
-const piles = [...document.querySelectorAll('.pile'), document.getElementById('stockpile')];
-piles.forEach(el => {
-    if (!el) return;
-    const originalClick = el.onclick;
-    el.onclick = (e) => {
-        if (game.isPeekActive) {
-            handlePileClick(el.id);
-        } else if (originalClick) {
-            originalClick(e);
-        }
-    };
-});
 
 document.getElementById('btn-new').onclick = () => { game.startNewGame(); renderAll(); };
 
@@ -1330,56 +1257,6 @@ document.getElementById('btn-seed-confirm').onclick = () => {
         renderAll();
     }
 };
-
-function handlePileClick(pileId) {
-    // The fork may have disappeared after the peek was armed; a stale
-    // peek never consumes a count.
-    if (!game.isPeekAllowed()) {
-        game.isPeekActive = false;
-        renderAll();
-        return false;
-    }
-    let pile = null;
-    let isStock = false;
-    if (pileId.startsWith('reserve-')) pile = game.reserves[parseInt(pileId.split('-')[1])];
-    if (pileId === 'stockpile') {
-        pile = game.stockpile;
-        isStock = true;
-    }
-
-    if (pile && pile.length > 0) {
-        if (isStock) {
-            // Batch Peek logic (Issue 4 refinement)
-            game.peeksLeft--;
-            game.isPeekActive = false;
-            const numToDraw = 5 - game.currentPhase;
-            const batch = pile.slice(-numToDraw);
-            batch.forEach(c => c.isPeeked = true);
-            renderAll();
-            setTimeout(() => {
-                batch.forEach(c => c.isPeeked = false);
-                renderAll();
-            }, 3000);
-            return true;
-        } else {
-            const topCard = pile[pile.length - 1];
-            if (!topCard.faceUp) {
-                game.peeksLeft--;
-                game.isPeekActive = false;
-                topCard.isPeeked = true;
-                renderAll();
-                setTimeout(() => {
-                    topCard.isPeeked = false;
-                    renderAll();
-                }, 3000);
-                return true;
-            }
-        }
-    }
-    game.isPeekActive = false;
-    renderAll();
-    return true;
-}
 
 // ============================================
 // THEME SELECTION

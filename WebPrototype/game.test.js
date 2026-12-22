@@ -57,15 +57,13 @@ const src = fs.readFileSync(path.join(__dirname, 'game.js'), 'utf8');
 vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard; globalThis.__renderAll = renderAll;' +
     'globalThis.__playableTableauCount = playableTableauCount;' +
     'globalThis.__tableauFanLayout = tableauFanLayout;' +
-    'globalThis.__allocateTableauSpace = allocateTableauSpace;' +
-    'globalThis.__handlePileClick = handlePileClick;', sandbox);
+    'globalThis.__allocateTableauSpace = allocateTableauSpace;', sandbox);
 const game = sandbox.__game;
 const makeCard = sandbox.__makeCard;
 const renderAll = sandbox.__renderAll;
 const playableTableauCount = sandbox.__playableTableauCount;
 const tableauFanLayout = sandbox.__tableauFanLayout;
 const allocateTableauSpace = sandbox.__allocateTableauSpace;
-const handlePileClick = sandbox.__handlePileClick;
 const seq = (suit, ranks) => ranks.map(r => ({ ...makeCard(suit, r, true) }));
 const UP = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const DOWN = [...UP].reverse();
@@ -261,63 +259,30 @@ assert.strictEqual(elements['tableau-2'].dataset.fanPlayableStep, '26.00',
     'west playable cards stay readable while buried cards shrink');
 console.log('ok - long N/W tableaus render compressed within the board');
 
-// --- Peek lifecycle: alive only while the fork can be taken ---
-// (Regression: PEEK (3) stayed offered after the game was over, and its
-// appearance went unnoticed. It must show gold while alive and
-// disappear when the fork is gone or the game ends.)
-const peekBtn = elements['btn-peek'];
+// --- No peek: covered cards cannot be looked at ---
+// (Peek was removed entirely: no button, no logic, no styles. Reserve
+// and stockpile clicks must do their normal job and nothing else.)
+for (const f of ['game.js', 'index.html', 'style.css']) {
+    const text = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    assert.ok(!/peek/i.test(text), `${f} contains no peek UI/logic/styles`);
+}
+assert.strictEqual(game.peeksLeft, undefined, 'no peek count in game state');
+assert.strictEqual(game.isPeekActive, undefined, 'no armed-peek state');
+assert.strictEqual(game.isPeekAllowed, undefined, 'no peek logic on game');
+// Reserve click flips into the empty tableau, as before.
 game.startNewGame(12);
-game.centralFoundation = [];
-game.kingFoundations = [[], [], [], []];
-game.temporaryStacks = [];
-game.tableaus = [seq('hearts', ['A']), seq('spades', ['A']), [], []];
-game.currentPhase = 1;
+game.tableaus[0] = [];
 renderAll();
-assert.ok(game.isPeekAllowed(), 'fork of two Ace moves allows a peek');
-assert.strictEqual(peekBtn.disabled, false, 'peek button enabled while fork is alive');
-assert.ok(peekBtn.classes.has('peek-available'), 'peek button highlighted while alive');
-assert.ok(!peekBtn.classes.has('peek-unavailable'), 'peek button present while alive');
-// Using a peek decrements the count and disarms.
-game.isPeekActive = true;
-const reserveTop = game.reserves[0][game.reserves[0].length - 1];
-assert.strictEqual(handlePileClick('reserve-0'), true, 'peek click succeeds while fork is alive');
-assert.strictEqual(game.peeksLeft, 2, 'peek count decrements on use');
-assert.strictEqual(game.isPeekActive, false, 'peek disarms after use');
-assert.ok(reserveTop.isPeeked, 'peeked card is revealed');
-// Clicking the reserve pile itself also peeks while armed (renderAll
-// must not overwrite the peek handler with the flip handler).
-game.isPeekActive = true;
-elements['reserve-1'].onclick();
-assert.strictEqual(game.peeksLeft, 1, 'reserve pile click consumes the armed peek');
-// Fork disappears: button hides and an armed peek is cancelled.
-game.tableaus = [seq('hearts', ['A']), seq('spades', ['5']),
-                 seq('clubs', ['9']), seq('diamonds', ['3'])];
-game.isPeekActive = true;
+const reserveBefore = game.reserves[0].length;
+elements['reserve-0'].onclick();
+assert.strictEqual(game.reserves[0].length, reserveBefore - 1, 'reserve click flips one card');
+assert.strictEqual(game.tableaus[0].length, 1, 'flipped card lands in the empty tableau');
+assert.ok(game.tableaus[0][0].faceUp, 'flipped card is face up');
+// Stockpile click draws, as before.
 renderAll();
-assert.ok(!game.isPeekAllowed(), 'single move is not a fork');
-assert.strictEqual(peekBtn.disabled, true, 'peek button disabled without a fork');
-assert.ok(peekBtn.classes.has('peek-unavailable'), 'peek button disappears without a fork');
-assert.ok(!peekBtn.classes.has('peek-available'), 'peek highlight gone without a fork');
-assert.strictEqual(game.isPeekActive, false, 'armed peek cancelled when fork disappears');
-assert.strictEqual(handlePileClick('reserve-0'), false, 'stale peek click does nothing');
-assert.strictEqual(game.peeksLeft, 1, 'stale peek does not consume a count');
-// Game over and won states never offer a peek.
-game.tableaus = [seq('spades', ['5']), seq('clubs', ['9']),
-                 seq('diamonds', ['3']), seq('hearts', ['7'])];
-game.stockpile = [];
-game.currentPhase = 5;
-game.peeksLeft = 3;
-renderAll();
-assert.ok(game.checkGameOver(), 'fixture is game over');
-assert.ok(!game.isPeekAllowed(), 'no peek when the game is over');
-assert.ok(peekBtn.classes.has('peek-unavailable'), 'peek button gone at game over');
-game.tableaus = [[], [], [], []];
-game.reserves = [[], [], [], []];
-game.completedPiles = Array.from({ length: 8 }, () => seq('hearts', UP));
-renderAll();
-assert.ok(game.isGameWon, 'fixture is won');
-assert.ok(!game.isPeekAllowed(), 'no peek when the game is won');
-assert.ok(peekBtn.classes.has('peek-unavailable'), 'peek button gone when won');
-console.log('ok - peek appears only with a live fork and disappears at game end');
+const stockBefore = game.stockpile.length;
+elements['stockpile'].onclick();
+assert.ok(game.stockpile.length < stockBefore, 'stockpile click draws cards');
+console.log('ok - peek removed entirely; reserve/stockpile clicks work normally');
 
 console.log('\nAll Kloudio web regression tests passed.');

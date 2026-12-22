@@ -31,6 +31,8 @@ The playing area is organized into a cross shape:
 
 ## 3. Rules of Play
 
+* **Covered Cards:** You cannot look at covered (face-down) cards. Reserve and Stockpile cards stay hidden until they are flipped or drawn in the normal course of play.
+
 ### 3.1 Tableau Rules
 * **Moving Cards:** You can move a face-up card from one Tableau pile to another if it is **one rank lower and of the opposite color** (e.g., placing a Red 7 on a Black 8).
 * **Moving Groups:** You can move an entire valid sequence of cards (alternating color, descending order) together between Tableau piles.

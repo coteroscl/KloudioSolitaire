@@ -744,68 +744,6 @@ body {
 }
 
 
-/* Peek Button States: gold and pulsing while a peek is alive so its
-   appearance is noticed, gone (space kept, no toolbar jump) when the
-   fork is no longer available or the game is over. */
-#btn-peek.peek-available {
-    background: linear-gradient(135deg, #fde047, #f59e0b);
-    color: #1a1a1a;
-    border-color: var(--gold);
-    box-shadow: 0 0 16px rgba(253, 224, 71, 0.75);
-    animation: peekPulse 0.9s ease-in-out infinite alternate;
-}
-
-#btn-peek.peek-available:hover:not(:disabled) {
-    background: linear-gradient(135deg, #fef08a, #fbbf24);
-    color: #1a1a1a;
-    border-color: #fff7cc;
-}
-
-#btn-peek.peek-unavailable {
-    visibility: hidden;
-}
-
-@keyframes peekPulse {
-    from {
-        box-shadow: 0 0 8px rgba(253, 224, 71, 0.55);
-        transform: translateY(0);
-    }
-
-    to {
-        box-shadow: 0 0 22px rgba(253, 224, 71, 0.95);
-        transform: translateY(-2px);
-    }
-}
-
-/* Peek Button Active State (armed, waiting for a pile click) */
-.toolbar-btn.active {
-    background: #2563eb !important;
-    color: white !important;
-    box-shadow: 0 0 15px rgba(59, 130, 246, 0.8) !important;
-    transform: translateY(-2px);
-}
-
-/* Fog Clearer (Peek) Shimmer Effect */
-.peek-reveal {
-    animation: shimmer 1s infinite alternate ease-in-out;
-    box-shadow: 0 0 25px rgba(255, 255, 255, 0.9) !important;
-    transform: scale(1.08) !important;
-    z-index: 999;
-    pointer-events: none;
-}
-
-@keyframes shimmer {
-    from {
-        filter: brightness(1) contrast(1);
-        box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
-    }
-
-    to {
-        filter: brightness(1.6) contrast(1.1);
-        box-shadow: 0 0 30px rgba(255, 255, 255, 1);
-    }
-}
-
 /* Vintage Game Over Styles */
 #overlay-vintage-gameover {
     background: rgba(0, 0, 0, 0.85);
