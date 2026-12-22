@@ -2,6 +2,8 @@
 
 Kloudio is a unique solitaire game played with two standard 52-card decks (104 cards total). The game features a dynamic cross-shaped layout, building sequences both ascending and descending from the center and corners.
 
+**Play online:** https://coteroscl.github.io/KloudioSolitaire/
+
 ## 1. Objective of the Game
 The primary objective of Kloudio is to build eight complete suit sequences. Each sequence corresponds to one of the four standard suits, duplicated across the two decks.
 * **Central Foundation Piles:** Start with an Ace and build *upward* in the same suit to a King (e.g., Ace♣, 2♣, ..., King♣).
