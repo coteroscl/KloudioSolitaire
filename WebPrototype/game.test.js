@@ -18,11 +18,15 @@ const elements = {};
 const el = () => {
     const e = {
         children: [], classes: new Set(),
-        style: { setProperty() {} }, dataset: {}, textContent: '',
+        style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+        dataset: {}, textContent: '', attributes: {},
         disabled: false, value: '', title: '', className: '', id: '',
         appendChild(c) { e.children.push(c); },
         prepend(c) { e.children.unshift(c); },
         addEventListener() {},
+        setAttribute(k, v) { e.attributes[k] = v; },
+        getAttribute(k) { return e.attributes[k]; },
+        contains(node) { return node === e || e.children.includes(node); },
         querySelector: () => null,
         querySelectorAll: () => [],
     };
@@ -39,15 +43,25 @@ const el = () => {
     });
     return e;
 };
+const storage = {};
 const sandbox = {
     console, setTimeout: () => {},
+    localStorage: {
+        getItem: (k) => (k in storage ? storage[k] : null),
+        setItem: (k, v) => { storage[k] = String(v); },
+    },
     document: {
         getElementById: (id) => {
-            if (id === 'theme-selector') return null;
             if (!elements[id]) { elements[id] = el(); elements[id].id = id; }
             return elements[id];
         },
-        querySelectorAll: () => [],
+        querySelectorAll: (sel) => {
+            if (sel.includes('#card-back-menu')) {
+                return elements['card-back-menu'] ? elements['card-back-menu'].children : [];
+            }
+            return [];
+        },
+        addEventListener() {},
         createElement: el,
         body: el(),
     },
@@ -56,7 +70,11 @@ vm.createContext(sandbox);
 const src = fs.readFileSync(path.join(__dirname, 'game.js'), 'utf8');
 vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard; globalThis.__renderAll = renderAll;' +
     'globalThis.__playableTableauCount = playableTableauCount;' +
-    'globalThis.__tableauFanLayout = tableauFanLayout;', sandbox);
+    'globalThis.__tableauFanLayout = tableauFanLayout;' +
+    'globalThis.__CARD_BACK_PAIRS = CARD_BACK_PAIRS;' +
+    'globalThis.__applyCardBackPair = applyCardBackPair;' +
+    'globalThis.__openManual = openManual; globalThis.__closeManual = closeManual;' +
+    'globalThis.__setCardBackMenuOpen = setCardBackMenuOpen;', sandbox);
 const game = sandbox.__game;
 const makeCard = sandbox.__makeCard;
 const renderAll = sandbox.__renderAll;
@@ -450,5 +468,102 @@ const payoffHints = game.calculateHints();
 assert.ok(payoffHints.some(h => h.from === 'ace-foundation' && h.to === 'tableau-0' && h.priority === 6),
     'foundation-to-tableau suggested when it reaches the other foundation');
 console.log('ok - hints rank freeing/revealing moves above plain progress');
+
+// After phase 4 no more passes: exhausting the stockpile must not
+// consolidate the temporary stacks into a dead stockpile that can
+// never be drawn (hint kept suggesting it and game over never fired).
+game.startNewGame(7);
+game.currentPhase = 4;
+game.stockpile = seq('spades', ['9']).map(c => ({ ...c, faceUp: false }));
+game.temporaryStacks = [seq('clubs', ['5'])];
+game.drawCard();
+assert.strictEqual(game.currentPhase, 5, 'final pass exhausted');
+assert.strictEqual(game.stockpile.length, 0, 'no dead stockpile created');
+assert.strictEqual(game.temporaryStacks[0].length, 2, 'temporary stack stays playable');
+assert.ok(!game.calculateHints().some(h => h.from === 'stockpile'),
+    'hint never suggests drawing after the final phase');
+// With no legal moves left after the final phase, game over fires.
+game.tableaus = [seq('spades', ['9']), seq('clubs', ['9']),
+                 seq('spades', ['9']), seq('clubs', ['9'])];
+game.reserves = [[], [], [], []];
+game.temporaryStacks = [seq('clubs', ['5'])];
+game.centralFoundation = [];
+game.kingFoundations = [[], [], [], []];
+assert.ok(game.checkGameOver(), 'game over detected after final phase');
+// But a multi-card sequence move or a reserve flip means not over,
+// even when no tableau top card can move anywhere.
+game.tableaus[0] = [...seq('spades', ['9']), ...seq('hearts', ['8']),
+                    ...seq('clubs', ['7'])];
+game.tableaus[3] = [];
+assert.ok(!game.checkGameOver(), 'sequence move to empty tableau: not game over');
+game.tableaus[0] = seq('spades', ['9']);
+game.reserves[3] = seq('diamonds', ['7']);
+assert.ok(!game.checkGameOver(), 'reserve flip available: not game over');
+console.log('ok - phase 4 exhaustion ends passes, no dead stockpile, game over fires');
+
+
+// --- User manual: hidden behind the corner "?", opens and closes ---
+const indexHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const styleCss = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+assert.ok(indexHtml.includes('id="btn-manual"'), 'manual clue button exists');
+assert.ok(indexHtml.includes('id="overlay-manual"'), 'manual overlay exists');
+for (const phrase of ['one foundation pile', 'four corners', 'You cannot look at covered cards',
+                      'eight complete sequences', 'fourth phase']) {
+    assert.ok(indexHtml.includes(phrase), `manual explains: ${phrase}`);
+}
+assert.ok(!indexHtml.includes('theme-selector'), 'text dropdown replaced by icon picker');
+assert.ok(indexHtml.includes('id="btn-card-backs"'), 'card-back icon button exists');
+assert.ok(indexHtml.includes('id="card-back-menu"'), 'card-back icon menu exists');
+sandbox.__openManual();
+assert.ok(!elements['overlay-manual'].classes.has('hidden'), 'manual opens');
+sandbox.__closeManual();
+assert.ok(elements['overlay-manual'].classes.has('hidden'), 'manual closes');
+console.log('ok - user manual behind corner ?, opens and closes');
+
+// --- Card backs: every pair is two contrasting ordinary colors ---
+const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map(v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const hue = (hex) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    if (!d) return null;
+    let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+};
+assert.ok(sandbox.__CARD_BACK_PAIRS.length >= 6, 'a generous set of back pairs');
+for (const pair of sandbox.__CARD_BACK_PAIRS) {
+    assert.strictEqual(pair.colors.length, 2, `${pair.name}: two deck backs`);
+    assert.notStrictEqual(pair.colors[0], pair.colors[1], `${pair.name}: decks differ`);
+    const [l0, l1] = pair.colors.map(luminance);
+    const ratio = (Math.max(l0, l1) + 0.05) / (Math.min(l0, l1) + 0.05);
+    const [h0, h1] = pair.colors.map(hue);
+    const hueGap = (h0 === null || h1 === null) ? 180
+        : Math.min(Math.abs(h0 - h1), 360 - Math.abs(h0 - h1));
+    assert.ok(ratio >= 1.8 || hueGap >= 70,
+        `${pair.name}: ordinary contrast (ratio ${ratio.toFixed(2)}, hue gap ${Math.round(hueGap)})`);
+    assert.ok(styleCss.includes(`data-back-pattern="${pair.pattern}"`),
+        `${pair.name}: pattern drawn in CSS`);
+}
+assert.ok(!styleCss.includes('assets/CardBacks/'), 'backs are CSS-drawn, no heavy images');
+// Selector applies a choice, marks it, and remembers it.
+const menu = elements['card-back-menu'];
+assert.strictEqual(menu.children.length, sandbox.__CARD_BACK_PAIRS.length,
+    'icon menu offers every pair');
+assert.ok(menu.children.every(o => o.children.filter(c => c.className.includes('mini-back')).length === 2),
+    'each menu option shows both deck backs as icons');
+sandbox.__setCardBackMenuOpen(true);
+assert.ok(!menu.classes.has('hidden'), 'icon menu opens');
+const chosen = sandbox.__CARD_BACK_PAIRS[3];
+menu.children[3].onclick();
+assert.strictEqual(sandbox.document.body.dataset.cardBackPair, chosen.id, 'choice applied');
+assert.strictEqual(sandbox.document.body.style.props['--back-0'], chosen.colors[0], 'deck 0 back set');
+assert.strictEqual(sandbox.document.body.style.props['--back-1'], chosen.colors[1], 'deck 1 back set');
+assert.strictEqual(storage['kloudio-card-backs'], chosen.id, 'choice remembered');
+assert.ok(menu.classes.has('hidden'), 'menu closes after choosing');
+assert.ok(menu.children[3].classes.has('selected'), 'chosen option marked selected');
+console.log('ok - card-back pairs contrast, icon picker applies and remembers choice');
 
 console.log('\nAll Kloudio web regression tests passed.');

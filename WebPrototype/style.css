@@ -35,6 +35,8 @@ body {
 
 /* ---- Toolbar ---- */
 #toolbar {
+    position: relative;
+    z-index: 1200;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -411,52 +413,172 @@ body {
     display: block;
 }
 
-/* Face-down card styles */
+/* Face-down card styles. The two decks always wear contrasting
+   ordinary colors (chosen in the Backs icon menu); patterns are
+   drawn with CSS gradients so no extra images are downloaded. */
 .card-back {
+    position: relative;
     border-radius: var(--card-radius);
     width: 100%;
     height: 100%;
-    background-size: cover;
-    background-position: center;
-    background-repeat: no-repeat;
     box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.5);
-    background-color: #111;
-    /* fallback */
+    background-color: var(--back-0, #b91c1c);
+    color: var(--back-0-ink, rgba(255, 255, 255, 0.55));
+}
+.card.deck-1 .card-back {
+    background-color: var(--back-1, #1d4ed8);
+    color: var(--back-1-ink, rgba(255, 255, 255, 0.55));
+}
+.card-back::after, .mini-back::after {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+    opacity: 0.8;
+    pointer-events: none;
 }
 
-/* Theme Mappings - Deck 0 (First Deck) */
-.theme-navy-silver .card.deck-0 .card-back {
-    background-image: url('assets/CardBacks/NavySilver.svg');
+/* Back patterns (ink = currentColor, set per deck) */
+body[data-back-pattern="diamonds"] .card-back,
+.mini-back[data-pattern="diamonds"] {
+    background-image:
+        repeating-linear-gradient(45deg, currentColor 0 1.5px, transparent 1.5px 9px),
+        repeating-linear-gradient(-45deg, currentColor 0 1.5px, transparent 1.5px 9px);
+}
+body[data-back-pattern="dots"] .card-back,
+.mini-back[data-pattern="dots"] {
+    background-image: radial-gradient(circle, currentColor 1.6px, transparent 1.7px);
+    background-size: 10px 10px;
+}
+body[data-back-pattern="stripes"] .card-back,
+.mini-back[data-pattern="stripes"] {
+    background-image: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 10px);
+}
+body[data-back-pattern="rings"] .card-back,
+.mini-back[data-pattern="rings"] {
+    background-image: repeating-radial-gradient(circle at center, currentColor 0 1.5px, transparent 1.5px 8px);
+}
+body[data-back-pattern="checker"] .card-back,
+.mini-back[data-pattern="checker"] {
+    background-image:
+        linear-gradient(45deg, currentColor 25%, transparent 25%, transparent 75%, currentColor 75%),
+        linear-gradient(45deg, currentColor 25%, transparent 25%, transparent 75%, currentColor 75%);
+    background-size: 14px 14px;
+    background-position: 0 0, 7px 7px;
+}
+body[data-back-pattern="diagonal"] .card-back,
+.mini-back[data-pattern="diagonal"] {
+    background-image: repeating-linear-gradient(135deg, currentColor 0 3px, transparent 3px 11px);
 }
 
-.theme-black-champagne .card.deck-0 .card-back {
-    background-image: url('assets/CardBacks/MatteBlackChampagneGold.png');
+/* ---- Card-back icon picker ---- */
+#card-back-picker { position: relative; }
+.back-pair-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+}
+.mini-back {
+    position: relative;
+    display: inline-block;
+    width: 17px;
+    height: 24px;
+    border-radius: 2.5px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+}
+.mini-back::after { inset: 2px; border-width: 1px; }
+.back-pair-preview .mini-back.deck-0 { transform: rotate(-7deg); margin-right: -5px; z-index: 1; }
+.back-pair-preview .mini-back.deck-1 { transform: rotate(7deg); }
+#card-back-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 1300;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(118px, 1fr));
+    gap: 6px;
+    padding: 10px;
+    background: rgba(12, 24, 18, 0.97);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+#card-back-menu.hidden { display: none; }
+.card-back-option {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: #e5e7eb;
+    cursor: pointer;
+    text-align: left;
+}
+.card-back-option:hover { background: rgba(255, 255, 255, 0.13); }
+.card-back-option.selected { border-color: var(--gold); background: rgba(253, 224, 71, 0.12); }
+.card-back-option .mini-back { flex: 0 0 auto; }
+.card-back-name { font-size: 11px; font-weight: 600; line-height: 1.25; }
+
+/* ---- The treasure clue: a quiet "?" in the corner ---- */
+#btn-manual {
+    position: fixed;
+    right: 14px;
+    bottom: 12px;
+    z-index: 1100;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(0, 0, 0, 0.28);
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.45;
+    transition: var(--transition-fast);
+}
+#btn-manual:hover, #btn-manual:focus-visible {
+    opacity: 1;
+    color: var(--gold);
+    border-color: var(--gold);
 }
 
-.theme-burgundy-gold .card.deck-0 .card-back {
-    background-image: url('assets/CardBacks/BurgundyGold.png');
+/* ---- User manual ---- */
+#overlay-manual { z-index: 2100; }
+.manual-content {
+    position: relative;
+    max-width: 640px;
+    max-height: 88vh;
+    overflow-y: auto;
+    padding: 34px 42px 30px;
+    text-align: left;
+    line-height: 1.65;
+    font-size: 15.5px;
+    user-select: text;
+    -webkit-user-select: text;
 }
-
-.theme-white-silver .card.deck-0 .card-back {
-    background-image: url('assets/CardBacks/PearlWhiteSilver.png');
+.manual-content h1 { font-size: 28px; margin-bottom: 14px; text-align: center; }
+.manual-content h2 { font-size: 18px; margin: 22px 0 6px; color: var(--gold); }
+.manual-content p { margin-bottom: 12px; color: #e5e7eb; }
+.manual-content .overlay-btn { display: block; margin: 20px auto 0; }
+#btn-manual-close {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    background: none;
+    border: none;
+    color: #ccc;
+    font-size: 28px;
+    line-height: 1;
+    cursor: pointer;
 }
-
-/* Theme Mappings - Deck 1 (Second Deck - Distinct Design) */
-.theme-navy-silver .card.deck-1 .card-back {
-    background-image: url('assets/CardBacks/HunterGreenGold.svg');
-}
-
-.theme-black-champagne .card.deck-1 .card-back {
-    background-image: url('assets/CardBacks/BurgundyGold.png');
-}
-
-.theme-burgundy-gold .card.deck-1 .card-back {
-    background-image: url('assets/CardBacks/ImperialPurpleGold.png');
-}
-
-.theme-white-silver .card.deck-1 .card-back {
-    background-image: url('assets/CardBacks/TurquoiseSilver.png');
-}
+#btn-manual-close:hover { color: #fff; }
 
 /* Card being dragged (in its original position) */
 .card.dragging {
@@ -1109,4 +1231,8 @@ body {
         padding: 6px 8px;
         min-height: auto;
     }
+}
+@media (max-width: 640px) {
+    .manual-content { padding: 26px 22px 22px; font-size: 14.5px; }
+    #card-back-menu { grid-template-columns: minmax(118px, 1fr); }
 }

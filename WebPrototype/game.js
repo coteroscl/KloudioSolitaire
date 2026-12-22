@@ -258,7 +258,19 @@ const game = {
 
     // ---- Drawing ----
     drawCard() {
-        if (!this.stockpile.length && this.currentPhase <= 4) {
+        if (!this.stockpile.length && this.currentPhase === 4) {
+            // After the 4th phase no more passes are allowed: do not
+            // consolidate the temporary stacks into a stockpile that
+            // can never be drawn. They stay face-up and playable, and
+            // the game ends when no legal move remains.
+            this.saveForUndo();
+            this.currentPhase = 5;
+            this.lastDrawStackIndex = -1;
+            this.currentHints = [];
+            return;
+        }
+
+        if (!this.stockpile.length && this.currentPhase < 4) {
             this.saveForUndo();
             // Consolidate: right to left, flip face-down
             const newStock = [];
@@ -294,6 +306,10 @@ const game = {
                 this.temporaryStacks[i].push(card);
                 this.moveCount++;
             }
+        }
+        // Drawing the last card of phase 4 exhausts the final pass.
+        if (this.currentPhase === 4 && !this.stockpile.length) {
+            this.currentPhase = 5;
         }
         this.currentHints = [];
     },
@@ -441,16 +457,25 @@ const game = {
     },
 
     checkGameOver() {
-        if (this.stockpile.length || this.currentPhase <= 4) return false;
+        if (this.currentPhase <= 4) return false;
         // Check all possible moves
         for (let i = 0; i < 4; i++) {
             const t = this.tableaus[i];
+            // A reserve flip into an empty tableau is a legal move.
+            if (!t.length && this.reserves[i].length) return false;
             if (!t.length) continue;
             const top = t[t.length - 1];
             if (this.canMoveToCenterFoundation(top)) return false;
             for (let j = 0; j < 4; j++) {
                 if (this.canMoveToKingFoundation(top, j)) return false;
-                if (j !== i && this.canMoveToTableau([top], j)) return false;
+            }
+            // Any valid sub-sequence may move, not just the top card.
+            for (let k = 0; k < t.length; k++) {
+                const subSeq = t.slice(k);
+                if (!this.isValidSequence(subSeq)) continue;
+                for (let j = 0; j < 4; j++) {
+                    if (j !== i && this.canMoveToTableau(subSeq, j)) return false;
+                }
             }
         }
         for (let i = 0; i < this.temporaryStacks.length; i++) {
@@ -642,7 +667,7 @@ const game = {
         // Drawing reveals new cards, so it outranks plain foundation
         // progress that frees nothing; consolidation likewise, but
         // neither pre-empts a genuinely useful move above.
-        if (this.stockpile.length) {
+        if (this.stockpile.length && this.currentPhase <= 4) {
             add('stockpile', null, 1, 4);
         } else if (this.currentPhase <= 4 &&
                    this.temporaryStacks.some(s => s.length)) {
@@ -1325,18 +1350,162 @@ document.getElementById('btn-seed-confirm').onclick = () => {
 };
 
 // ============================================
-// THEME SELECTION
+// CARD BACKS + USER MANUAL
 // ============================================
 
-const themeSelector = document.getElementById('theme-selector');
-if (themeSelector) {
-    // Set initial theme
-    document.body.className = themeSelector.value;
-    
-    // Listen for changes
-    themeSelector.addEventListener('change', (e) => {
-        document.body.className = e.target.value;
+// The shoe holds two decks. Every choice below is a pair of ordinary,
+// clearly contrasting colors -- one back for deck 0, one for deck 1 --
+// so a player can always tell the decks apart while cards are covered.
+// Backs are drawn with CSS patterns, not images, to keep the page light.
+const CARD_BACK_PAIRS = [
+    { id: 'classic-red-blue', name: 'Classic Red & Blue', pattern: 'diamonds',
+      colors: ['#b91c1c', '#1d4ed8'], inks: ['rgba(255,255,255,0.55)', 'rgba(255,255,255,0.55)'] },
+    { id: 'black-white', name: 'Black & White', pattern: 'dots',
+      colors: ['#171717', '#f8fafc'], inks: ['rgba(255,255,255,0.65)', 'rgba(23,23,23,0.55)'] },
+    { id: 'green-gold', name: 'Green & Gold', pattern: 'stripes',
+      colors: ['#15803d', '#eab308'], inks: ['rgba(255,255,255,0.5)', 'rgba(92,64,0,0.5)'] },
+    { id: 'purple-orange', name: 'Purple & Orange', pattern: 'rings',
+      colors: ['#7e22ce', '#f97316'], inks: ['rgba(255,255,255,0.55)', 'rgba(255,255,255,0.6)'] },
+    { id: 'teal-coral', name: 'Teal & Coral', pattern: 'checker',
+      colors: ['#0f766e', '#fb7185'], inks: ['rgba(255,255,255,0.5)', 'rgba(255,255,255,0.65)'] },
+    { id: 'burgundy-cream', name: 'Burgundy & Cream', pattern: 'diagonal',
+      colors: ['#7f1d1d', '#fef3c7'], inks: ['rgba(254,243,199,0.6)', 'rgba(127,29,29,0.5)'] },
+];
+const CARD_BACK_STORAGE_KEY = 'kloudio-card-backs';
+let currentCardBackPair = CARD_BACK_PAIRS[0];
+
+function storedCardBackPairId() {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            return localStorage.getItem(CARD_BACK_STORAGE_KEY);
+        }
+    } catch (e) { /* storage unavailable: fall back to the default */ }
+    return null;
+}
+
+function applyCardBackPair(pairId, remember = true) {
+    const pair = CARD_BACK_PAIRS.find(p => p.id === pairId) || CARD_BACK_PAIRS[0];
+    currentCardBackPair = pair;
+    document.body.dataset.cardBackPair = pair.id;
+    document.body.dataset.backPattern = pair.pattern;
+    document.body.style.setProperty('--back-0', pair.colors[0]);
+    document.body.style.setProperty('--back-1', pair.colors[1]);
+    document.body.style.setProperty('--back-0-ink', pair.inks[0]);
+    document.body.style.setProperty('--back-1-ink', pair.inks[1]);
+    if (remember) {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(CARD_BACK_STORAGE_KEY, pair.id);
+            }
+        } catch (e) { /* choice still applies for this visit */ }
+    }
+    // Keep the icon button preview and menu selection in sync.
+    document.querySelectorAll('#btn-card-backs .mini-back').forEach((mini, i) => {
+        mini.style.backgroundColor = pair.colors[i];
+        mini.style.color = pair.inks[i];
+        mini.dataset.pattern = pair.pattern;
     });
+    document.querySelectorAll('#card-back-menu .card-back-option').forEach(option => {
+        const selected = option.dataset.pairId === pair.id;
+        option.classList.toggle('selected', selected);
+        option.setAttribute('aria-selected', selected ? 'true' : 'false');
+    });
+    return pair;
+}
+
+function buildCardBackMenu() {
+    const menu = document.getElementById('card-back-menu');
+    if (!menu) return;
+    menu.innerHTML = '';
+    for (const pair of CARD_BACK_PAIRS) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'card-back-option';
+        option.dataset.pairId = pair.id;
+        option.title = pair.name;
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-label', pair.name);
+        option.setAttribute('aria-selected', 'false');
+        for (let deck = 0; deck < 2; deck++) {
+            const mini = document.createElement('span');
+            mini.className = `mini-back deck-${deck}`;
+            mini.style.backgroundColor = pair.colors[deck];
+            mini.style.color = pair.inks[deck];
+            mini.dataset.pattern = pair.pattern;
+            option.appendChild(mini);
+        }
+        const label = document.createElement('span');
+        label.className = 'card-back-name';
+        label.textContent = pair.name;
+        option.appendChild(label);
+        option.onclick = () => {
+            applyCardBackPair(pair.id);
+            setCardBackMenuOpen(false);
+        };
+        menu.appendChild(option);
+    }
+}
+
+function setCardBackMenuOpen(open) {
+    const menu = document.getElementById('card-back-menu');
+    const button = document.getElementById('btn-card-backs');
+    if (!menu || !button) return;
+    menu.classList.toggle('hidden', !open);
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function isCardBackMenuOpen() {
+    const menu = document.getElementById('card-back-menu');
+    return !!menu && !menu.classList.contains('hidden');
+}
+
+buildCardBackMenu();
+applyCardBackPair(storedCardBackPairId() || CARD_BACK_PAIRS[0].id, false);
+
+const cardBackButton = document.getElementById('btn-card-backs');
+if (cardBackButton) {
+    cardBackButton.onclick = (event) => {
+        if (event && event.stopPropagation) event.stopPropagation();
+        setCardBackMenuOpen(!isCardBackMenuOpen());
+    };
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', (event) => {
+        const picker = document.getElementById('card-back-picker');
+        if (isCardBackMenuOpen() && picker && event.target &&
+            picker.contains && !picker.contains(event.target)) {
+            setCardBackMenuOpen(false);
+        }
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            setCardBackMenuOpen(false);
+            closeManual();
+        }
+    });
+}
+
+// The manual hides behind a small "?" in the corner: help for those
+// who follow the clue and find where to ask for it.
+function openManual() {
+    const overlay = document.getElementById('overlay-manual');
+    if (overlay) overlay.classList.remove('hidden');
+}
+function closeManual() {
+    const overlay = document.getElementById('overlay-manual');
+    if (overlay) overlay.classList.add('hidden');
+}
+const manualButton = document.getElementById('btn-manual');
+if (manualButton) manualButton.onclick = () => openManual();
+const manualClose = document.getElementById('btn-manual-close');
+if (manualClose) manualClose.onclick = () => closeManual();
+const manualDone = document.getElementById('btn-manual-done');
+if (manualDone) manualDone.onclick = () => closeManual();
+const manualOverlay = document.getElementById('overlay-manual');
+if (manualOverlay) {
+    manualOverlay.onclick = (event) => {
+        if (event.target === manualOverlay) closeManual();
+    };
 }
 
 // Initial call with a slight delay for the 'Strategic Breath'

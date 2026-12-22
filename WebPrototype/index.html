@@ -30,12 +30,18 @@
                 <span class="btn-icon">🔢</span>
                 <span class="btn-label">Replay</span>
             </button>
-            <select id="theme-selector" class="toolbar-btn" style="background: rgba(0,0,0,0.5); color: var(--gold); border: 1px solid var(--gold); border-radius: 5px; padding: 5px; margin-right: 10px; cursor: pointer;">
-                <option value="theme-navy-silver">Navy & Silver</option>
-                <option value="theme-black-champagne">Matte Black & Gold</option>
-                <option value="theme-burgundy-gold">Burgundy & Gold</option>
-                <option value="theme-white-silver">White & Silver</option>
-            </select>
+            <div id="card-back-picker">
+                <button id="btn-card-backs" class="toolbar-btn" type="button"
+                        aria-haspopup="listbox" aria-expanded="false"
+                        aria-label="Choose card backs" title="Card backs">
+                    <span class="back-pair-preview" aria-hidden="true">
+                        <span class="mini-back deck-0"></span>
+                        <span class="mini-back deck-1"></span>
+                    </span>
+                    <span class="btn-label">Backs</span>
+                </button>
+                <div id="card-back-menu" class="hidden" role="listbox" aria-label="Card back designs"></div>
+            </div>
             <button id="btn-new" class="toolbar-btn new-btn">
                 <span class="btn-icon">🔄</span>
                 <span class="btn-label">New Game</span>
@@ -86,6 +92,31 @@
         <div id="stock-area">
             <div class="pile" id="stockpile" data-pile="stockpile"></div>
             <div id="temp-stacks-container"></div>
+        </div>
+
+
+        <!-- A small clue for treasure hunters: help is here, if you find it. -->
+        <button id="btn-manual" type="button" aria-label="How to play Kloudio" title="How to play">?</button>
+
+        <div id="overlay-manual" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="manual-title">
+            <div class="overlay-content manual-content">
+                <button id="btn-manual-close" type="button" aria-label="Close the user manual">&times;</button>
+                <h1 id="manual-title">How to play Kloudio</h1>
+                <p>Kloudio is a solitaire game for two ordinary decks shuffled together, so there are 104 cards in all. The two decks have contrasting backs, which helps you tell one deck from the other while the cards are face down. Your goal is to build eight complete sequences, one for each suit in each deck. When a sequence is finished, it is set aside and its place can be used again.</p>
+                <h2>The cross</h2>
+                <p>The board is shaped like a cross. In the very center there is one foundation pile. Start it with an Ace and build upward in the same suit: Ace, 2, 3, and so on to the King. In each of the four corners there is a King pile. Start each corner with a King and build downward in the same suit: King, Queen, Jack, and so on to the Ace.</p>
+                <p>North, south, east, and west of the center are the four tableau piles. Each begins with three face-up cards fanning away from the center. Behind each tableau, closer to the center, is a reserve pile of ten face-down cards.</p>
+                <h2>Moving cards</h2>
+                <p>On a tableau, place a card on another card that is one rank higher and the opposite color. For example, a red 7 can go on a black 8. A whole run that already follows this rule, alternating colors as it goes down, can be moved together. If a tableau becomes empty, any card or valid run may be moved into the space.</p>
+                <p>When a tableau is empty, click its reserve pile to flip the top reserve card into the empty space. Choosing the right moment matters, because the flipped card may help you at once or may block the space. The top card of the center pile or a corner pile may also be moved back onto a tableau when it follows the tableau rule. This can be useful when a card is needed somewhere else.</p>
+                <h2>The stockpile</h2>
+                <p>The remaining 52 cards form the stockpile at the bottom. Click it to draw. In the first phase, cards are dealt one at a time onto four temporary stacks. In the second phase there are three stacks, in the third phase two, and in the fourth phase only one. Only the top card of each temporary stack can be played, and a new draw covers the card below it.</p>
+                <p>When the stockpile runs out, the temporary stacks are gathered together and turned face down to become the stockpile for the next phase. After the fourth phase there are no more passes, so use the last cards carefully.</p>
+                <h2>Fair play</h2>
+                <p>You cannot look at covered cards. Reserve and stockpile cards stay hidden until they are flipped or drawn in the normal course of play. The shuffle is completely random, so some deals are generous and some are hard.</p>
+                <p>You win when all eight sequences have been completed and set aside. If no legal move remains and the stockpile passes are finished, the game is over. Undo can take back a move, Redo can restore it, and Hint points to a useful move when one exists.</p>
+                <button id="btn-manual-done" class="overlay-btn" type="button">Back to the game</button>
+            </div>
         </div>
 
         <!-- Overlays -->
