@@ -678,8 +678,15 @@ body {
     height: auto !important;
 }
 
-#board #cell-n #tableau-0 .card+.card {
-    margin-bottom: calc(var(--card-height) * -0.7) !important;
+/* Fan steps come from game.js: buried cards compress first, playable
+   cards keep readable spacing, so the tableau fits the playing area. */
+#board #cell-n #tableau-0 .card.tableau-buried+.card {
+    margin-bottom: calc(var(--fan-buried-step, 27.3px) - var(--card-height)) !important;
+    margin-top: 0 !important;
+}
+
+#board #cell-n #tableau-0 .card.tableau-playable+.card {
+    margin-bottom: calc(var(--fan-playable-step, 27.3px) - var(--card-height)) !important;
     margin-top: 0 !important;
 }
 
@@ -694,8 +701,12 @@ body {
     height: auto !important;
 }
 
-#board #cell-s #tableau-1 .card+.card {
-    margin-top: calc(var(--card-height) * -0.7) !important;
+#board #cell-s #tableau-1 .card.tableau-buried+.card {
+    margin-top: calc(var(--fan-buried-step, 27.3px) - var(--card-height)) !important;
+}
+
+#board #cell-s #tableau-1 .card.tableau-playable+.card {
+    margin-top: calc(var(--fan-playable-step, 27.3px) - var(--card-height)) !important;
 }
 
 /* West (Fan LEFT): visible card is index 2 (left-most) and grows LEFT away from center */
@@ -703,9 +714,14 @@ body {
     flex-direction: row-reverse !important;
 }
 
-#tableau-2 .card+.card {
+#tableau-2 .card.tableau-buried+.card {
     margin-left: 0 !important;
-    margin-right: calc(var(--card-width) * -0.6) !important;
+    margin-right: calc(var(--fan-buried-step, 26px) - var(--card-width)) !important;
+}
+
+#tableau-2 .card.tableau-playable+.card {
+    margin-left: 0 !important;
+    margin-right: calc(var(--fan-playable-step, 26px) - var(--card-width)) !important;
 }
 
 /* East (Fan RIGHT): visible card is index 2 (right-most) and grows RIGHT away from center */
@@ -713,8 +729,12 @@ body {
     flex-direction: row;
 }
 
-#tableau-3 .card+.card {
-    margin-left: calc(var(--card-width) * -0.6) !important;
+#tableau-3 .card.tableau-buried+.card {
+    margin-left: calc(var(--fan-buried-step, 26px) - var(--card-width)) !important;
+}
+
+#tableau-3 .card.tableau-playable+.card {
+    margin-left: calc(var(--fan-playable-step, 26px) - var(--card-width)) !important;
 }
 
 #cell-n .tableau-pile:empty,
@@ -724,11 +744,44 @@ body {
 }
 
 
-/* Peek Button Active State */
+/* Peek Button States: gold and pulsing while a peek is alive so its
+   appearance is noticed, gone (space kept, no toolbar jump) when the
+   fork is no longer available or the game is over. */
+#btn-peek.peek-available {
+    background: linear-gradient(135deg, #fde047, #f59e0b);
+    color: #1a1a1a;
+    border-color: var(--gold);
+    box-shadow: 0 0 16px rgba(253, 224, 71, 0.75);
+    animation: peekPulse 0.9s ease-in-out infinite alternate;
+}
+
+#btn-peek.peek-available:hover:not(:disabled) {
+    background: linear-gradient(135deg, #fef08a, #fbbf24);
+    color: #1a1a1a;
+    border-color: #fff7cc;
+}
+
+#btn-peek.peek-unavailable {
+    visibility: hidden;
+}
+
+@keyframes peekPulse {
+    from {
+        box-shadow: 0 0 8px rgba(253, 224, 71, 0.55);
+        transform: translateY(0);
+    }
+
+    to {
+        box-shadow: 0 0 22px rgba(253, 224, 71, 0.95);
+        transform: translateY(-2px);
+    }
+}
+
+/* Peek Button Active State (armed, waiting for a pile click) */
 .toolbar-btn.active {
-    background: var(--primary-color) !important;
+    background: #2563eb !important;
     color: white !important;
-    box-shadow: 0 0 15px var(--primary-glow) !important;
+    box-shadow: 0 0 15px rgba(59, 130, 246, 0.8) !important;
     transform: translateY(-2px);
 }
 

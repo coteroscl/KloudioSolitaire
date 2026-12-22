@@ -54,10 +54,18 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 const src = fs.readFileSync(path.join(__dirname, 'game.js'), 'utf8');
-vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard; globalThis.__renderAll = renderAll;', sandbox);
+vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard; globalThis.__renderAll = renderAll;' +
+    'globalThis.__playableTableauCount = playableTableauCount;' +
+    'globalThis.__tableauFanLayout = tableauFanLayout;' +
+    'globalThis.__allocateTableauSpace = allocateTableauSpace;' +
+    'globalThis.__handlePileClick = handlePileClick;', sandbox);
 const game = sandbox.__game;
 const makeCard = sandbox.__makeCard;
 const renderAll = sandbox.__renderAll;
+const playableTableauCount = sandbox.__playableTableauCount;
+const tableauFanLayout = sandbox.__tableauFanLayout;
+const allocateTableauSpace = sandbox.__allocateTableauSpace;
+const handlePileClick = sandbox.__handlePileClick;
 const seq = (suit, ranks) => ranks.map(r => ({ ...makeCard(suit, r, true) }));
 const UP = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const DOWN = [...UP].reverse();
@@ -199,5 +207,117 @@ game.startNewGame(8);
 renderAll();
 assert.strictEqual(badgeOf(1).textContent, '10', 'badge resets on new game');
 console.log('ok - reserve count badge tracks flip/undo/redo/empty/new game');
+
+// --- Tableau shrink: buried cards compress, playable stay readable ---
+// (Regression: long north/south tableaus ran off the playing area with
+// fixed fan spacing. Buried gaps must shrink first, even until ranks
+// are hidden, while the playable sequence keeps readable spacing.)
+const buriedPile = [
+    ...seq('spades', ['K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3']),
+    ...seq('hearts', ['9']), ...seq('clubs', ['8']),
+    ...seq('diamonds', ['7']), ...seq('spades', ['6']),
+];
+assert.strictEqual(playableTableauCount(buriedPile), 4,
+    'playable cards are the valid sequence at the top');
+assert.strictEqual(playableTableauCount(seq('hearts', ['9', '8'])), 1,
+    'same-color break leaves only the top card playable');
+const longLayout = tableauFanLayout(15, 4, 260, 91, 27.3);
+assert.ok(longLayout.total <= 260.01, `long tableau fits its bound (total ${longLayout.total})`);
+assert.strictEqual(longLayout.playableStep, 27.3, 'playable spacing stays readable');
+assert.ok(longLayout.buriedStep < 10, 'buried cards compress hard');
+assert.strictEqual(longLayout.firstPlayableIndex, 11, 'visible sequence starts at the right card');
+const allPlayable = tableauFanLayout(13, 13, 260, 91, 27.3);
+assert.ok(allPlayable.total <= 260.01, 'even an all-playable pile fits its bound');
+assert.ok(allPlayable.playableStep >= 12, 'playable spacing only shrinks as far as needed');
+const shortLayout = tableauFanLayout(3, 3, 260, 91, 27.3);
+assert.strictEqual(shortLayout.playableStep, 27.3, 'short tableau is not compressed');
+assert.deepStrictEqual([...allocateTableauSpace([473, 146], 520, 91)], [374, 146],
+    'short opposite pile keeps its fan, long pile takes the rest');
+console.log('ok - tableau fan compresses buried cards first and fits its bound');
+
+// Rendered long tableaus in all four directions fit the board and keep
+// every remaining card in order (played cards are simply gone).
+game.startNewGame(11);
+elements.board.clientWidth = 700;
+elements.board.clientHeight = 660;
+const longCards = () => buriedPile.map(c => ({ ...c, id: `${c.id}-${Math.random()}` }));
+game.tableaus = [longCards(), seq('hearts', ['4', '3', '2']), longCards(), seq('clubs', ['4', '3', '2'])];
+renderAll();
+for (const i of [0, 2]) {
+    const pileEl = elements[`tableau-${i}`];
+    assert.strictEqual(pileEl.children.length, 15, `tableau-${i} renders all remaining cards`);
+    assert.deepStrictEqual(pileEl.children.map(c => c.id), game.tableaus[i].map(c => c.id),
+        `tableau-${i} keeps card order`);
+    assert.ok(parseFloat(pileEl.dataset.fanTotal) <= parseFloat(pileEl.dataset.fanAvailable) + 0.01,
+        `tableau-${i} fan fits the playing area (${pileEl.dataset.fanTotal} <= ${pileEl.dataset.fanAvailable})`);
+    assert.ok(pileEl.children.slice(-4).every(c => c.className.includes('tableau-playable')),
+        `tableau-${i} top sequence marked playable`);
+    assert.ok(pileEl.children.slice(0, -4).every(c => c.className.includes('tableau-buried')),
+        `tableau-${i} buried cards marked for compression`);
+}
+assert.strictEqual(elements['tableau-0'].dataset.fanPlayableStep, '27.30',
+    'north playable cards stay readable while buried cards shrink');
+assert.strictEqual(elements['tableau-2'].dataset.fanPlayableStep, '26.00',
+    'west playable cards stay readable while buried cards shrink');
+console.log('ok - long N/W tableaus render compressed within the board');
+
+// --- Peek lifecycle: alive only while the fork can be taken ---
+// (Regression: PEEK (3) stayed offered after the game was over, and its
+// appearance went unnoticed. It must show gold while alive and
+// disappear when the fork is gone or the game ends.)
+const peekBtn = elements['btn-peek'];
+game.startNewGame(12);
+game.centralFoundation = [];
+game.kingFoundations = [[], [], [], []];
+game.temporaryStacks = [];
+game.tableaus = [seq('hearts', ['A']), seq('spades', ['A']), [], []];
+game.currentPhase = 1;
+renderAll();
+assert.ok(game.isPeekAllowed(), 'fork of two Ace moves allows a peek');
+assert.strictEqual(peekBtn.disabled, false, 'peek button enabled while fork is alive');
+assert.ok(peekBtn.classes.has('peek-available'), 'peek button highlighted while alive');
+assert.ok(!peekBtn.classes.has('peek-unavailable'), 'peek button present while alive');
+// Using a peek decrements the count and disarms.
+game.isPeekActive = true;
+const reserveTop = game.reserves[0][game.reserves[0].length - 1];
+assert.strictEqual(handlePileClick('reserve-0'), true, 'peek click succeeds while fork is alive');
+assert.strictEqual(game.peeksLeft, 2, 'peek count decrements on use');
+assert.strictEqual(game.isPeekActive, false, 'peek disarms after use');
+assert.ok(reserveTop.isPeeked, 'peeked card is revealed');
+// Clicking the reserve pile itself also peeks while armed (renderAll
+// must not overwrite the peek handler with the flip handler).
+game.isPeekActive = true;
+elements['reserve-1'].onclick();
+assert.strictEqual(game.peeksLeft, 1, 'reserve pile click consumes the armed peek');
+// Fork disappears: button hides and an armed peek is cancelled.
+game.tableaus = [seq('hearts', ['A']), seq('spades', ['5']),
+                 seq('clubs', ['9']), seq('diamonds', ['3'])];
+game.isPeekActive = true;
+renderAll();
+assert.ok(!game.isPeekAllowed(), 'single move is not a fork');
+assert.strictEqual(peekBtn.disabled, true, 'peek button disabled without a fork');
+assert.ok(peekBtn.classes.has('peek-unavailable'), 'peek button disappears without a fork');
+assert.ok(!peekBtn.classes.has('peek-available'), 'peek highlight gone without a fork');
+assert.strictEqual(game.isPeekActive, false, 'armed peek cancelled when fork disappears');
+assert.strictEqual(handlePileClick('reserve-0'), false, 'stale peek click does nothing');
+assert.strictEqual(game.peeksLeft, 1, 'stale peek does not consume a count');
+// Game over and won states never offer a peek.
+game.tableaus = [seq('spades', ['5']), seq('clubs', ['9']),
+                 seq('diamonds', ['3']), seq('hearts', ['7'])];
+game.stockpile = [];
+game.currentPhase = 5;
+game.peeksLeft = 3;
+renderAll();
+assert.ok(game.checkGameOver(), 'fixture is game over');
+assert.ok(!game.isPeekAllowed(), 'no peek when the game is over');
+assert.ok(peekBtn.classes.has('peek-unavailable'), 'peek button gone at game over');
+game.tableaus = [[], [], [], []];
+game.reserves = [[], [], [], []];
+game.completedPiles = Array.from({ length: 8 }, () => seq('hearts', UP));
+renderAll();
+assert.ok(game.isGameWon, 'fixture is won');
+assert.ok(!game.isPeekAllowed(), 'no peek when the game is won');
+assert.ok(peekBtn.classes.has('peek-unavailable'), 'peek button gone when won');
+console.log('ok - peek appears only with a live fork and disappears at game end');
 
 console.log('\nAll Kloudio web regression tests passed.');

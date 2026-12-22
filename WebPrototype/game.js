@@ -47,6 +47,111 @@ function shuffle(arr, rng) {
     return arr;
 }
 
+// ---- Tableau fan compression ----
+// The playable cards are the longest valid sequence at the top of the
+// pile: those are the cards that can move together, so they keep their
+// readable spacing. Buried cards below that sequence compress first,
+// even until their ranks are hidden, so a long tableau still fits the
+// playing area. Cards are never hidden or reordered: if the first cards
+// have been played, the fan simply starts from the cards that remain.
+function playableTableauCount(cards) {
+    if (!cards.length) return 0;
+    let count = 1;
+    for (let i = cards.length - 1; i > 0; i--) {
+        if (cards[i - 1].color === cards[i].color) break;
+        if (cards[i].rankValue !== cards[i - 1].rankValue - 1) break;
+        count++;
+    }
+    return count;
+}
+
+function tableauFanLayout(count, playableCount, available, cardExtent, readableStep) {
+    const firstPlayableIndex = Math.max(0, count - Math.max(0, playableCount));
+    if (count <= 1) {
+        return { buriedStep: readableStep, playableStep: readableStep,
+                 total: count ? cardExtent : 0, firstPlayableIndex };
+    }
+    const gaps = count - 1;
+    // Gaps into/within the buried part compress; gaps between playable
+    // cards are the readable ones.
+    const buriedGaps = Math.min(gaps, firstPlayableIndex);
+    const playableGaps = gaps - buriedGaps;
+    let buriedStep = readableStep;
+    let playableStep = readableStep;
+    let excess = cardExtent + gaps * readableStep - available;
+    // Shrink in stages: buried cards first (ranks may disappear), then
+    // playable spacing only as far as needed to fit the playing area.
+    const stages = [
+        { get: () => buriedStep, set: v => { buriedStep = v; }, gaps: buriedGaps, floor: 3 },
+        { get: () => playableStep, set: v => { playableStep = v; }, gaps: playableGaps, floor: 12 },
+        { get: () => buriedStep, set: v => { buriedStep = v; }, gaps: buriedGaps, floor: 0 },
+        { get: () => playableStep, set: v => { playableStep = v; }, gaps: playableGaps, floor: 0 },
+    ];
+    for (const stage of stages) {
+        if (excess <= 0) break;
+        if (!stage.gaps) continue;
+        const reducible = Math.max(0, stage.get() - stage.floor) * stage.gaps;
+        const reduction = Math.min(excess, reducible);
+        stage.set(stage.get() - reduction / stage.gaps);
+        excess -= reduction;
+    }
+    const total = cardExtent + buriedGaps * buriedStep + playableGaps * playableStep;
+    return { buriedStep, playableStep, total, firstPlayableIndex };
+}
+
+// Split the space shared by two opposite tableaus (N/S or E/W): a short
+// pile keeps its full readable fan and the long one takes the rest.
+function allocateTableauSpace(desired, total, minimum) {
+    if (desired[0] + desired[1] <= total) return [...desired];
+    if (desired[0] <= total / 2) return [desired[0], Math.max(minimum, total - desired[0])];
+    if (desired[1] <= total / 2) return [Math.max(minimum, total - desired[1]), desired[1]];
+    return [Math.max(minimum, total / 2), Math.max(minimum, total / 2)];
+}
+
+function cssPixels(value, fallback) {
+    const parsed = parseFloat(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+// Space each tableau may occupy, from the actual board size so the fan
+// compresses before it runs off the playing area (north off the top,
+// south over the stock row, east/west off the sides).
+function tableauFanSpace() {
+    let cardWidth = 65, cardHeight = 91, boardWidth = 1280, boardHeight = 660;
+    let gap = 14, padX = 12, padY = 24;
+    const board = document.getElementById('board');
+    if (board && board.clientWidth) boardWidth = board.clientWidth;
+    if (board && board.clientHeight) boardHeight = board.clientHeight;
+    if (typeof getComputedStyle === 'function') {
+        const rootStyle = getComputedStyle(document.documentElement);
+        cardWidth = cssPixels(rootStyle.getPropertyValue('--card-width'), cardWidth);
+        cardHeight = cssPixels(rootStyle.getPropertyValue('--card-height'), cardHeight);
+        if (board) {
+            const boardStyle = getComputedStyle(board);
+            gap = cssPixels(boardStyle.rowGap, gap);
+            padX = cssPixels(boardStyle.paddingLeft, 6) + cssPixels(boardStyle.paddingRight, 6);
+            padY = cssPixels(boardStyle.paddingTop, 18) + cssPixels(boardStyle.paddingBottom, 6);
+        }
+    }
+    // Board rows: north cell (reserve + tableau), center, south cell.
+    // Board columns: west cell (tableau + reserve), center, east cell.
+    // The 1px is the reserve/tableau cell gap.
+    const verticalTotal = Math.max(2 * cardHeight,
+        boardHeight - padY - cardHeight - 2 * gap - 2 * (cardWidth + 1));
+    const horizontalTotal = Math.max(2 * cardWidth,
+        boardWidth - padX - cardWidth - 2 * gap - 2 * (cardWidth + 1));
+    const desired = game.tableaus.map((cards, i) => {
+        const vertical = i < 2;
+        const extent = vertical ? cardHeight : cardWidth;
+        const step = vertical ? cardHeight * 0.3 : cardWidth * 0.4;
+        return cards.length ? extent + (cards.length - 1) * step : extent;
+    });
+    const vertical = allocateTableauSpace([desired[0], desired[1]], verticalTotal, cardHeight);
+    const horizontal = allocateTableauSpace([desired[2], desired[3]], horizontalTotal, cardWidth);
+    return { cardWidth, cardHeight,
+             available: [vertical[0], vertical[1], horizontal[0], horizontal[1]] };
+}
+
 
 // ---- Game Engine ----
 const game = {
@@ -353,8 +458,12 @@ const game = {
 
     // ---- Win / Game Over / Strategic Logic ----
     isPeekAllowed() {
-        if (this.peeksLeft <= 0) return false;
-        
+        // A peek is alive only while the fork it informs can still be
+        // taken: game running, peeks left, and a real choice to make.
+        // It disappears as soon as the fork is gone or the game ends.
+        if (!this.hasStarted || this.peeksLeft <= 0) return false;
+        if (this.isGameWon || this.checkGameOver()) return false;
+
         // Peek is only strategically useful if there is a choice to be made.
         // If there are 0 or 1 hints available, the player has no options, so peeking is disabled.
         const hints = this.calculateHints();
@@ -564,19 +673,27 @@ function createCardEl(card, cardIndex = 0) {
     return el;
 }
 
-function renderPile(el, cards, cascade = false) {
+function renderPile(el, cards, cascade = false, fanLayout = null) {
     el.innerHTML = '';
-    
-    // Dynamic Fanning ('The Squish') - Issue 3 Refinement
-    let overlap = 35; // Increased default overlap for better grabbing
-    if (cascade && cards.length > 5) {
-        overlap = Math.max(15, 180 / cards.length); // More generous squish
+
+    if (cascade && fanLayout) {
+        // CSS turns these steps into the per-card margins for each fan
+        // direction; buried gaps shrink before playable ones do.
+        el.style.setProperty('--fan-buried-step', `${fanLayout.buriedStep}px`);
+        el.style.setProperty('--fan-playable-step', `${fanLayout.playableStep}px`);
+        el.dataset.fanBuriedStep = fanLayout.buriedStep.toFixed(2);
+        el.dataset.fanPlayableStep = fanLayout.playableStep.toFixed(2);
+        el.dataset.fanTotal = fanLayout.total.toFixed(2);
+        // East/West piles need their real width so the board grid
+        // accounts for the fan instead of letting it overflow sideways.
+        if (el.id === 'tableau-2' || el.id === 'tableau-3') {
+            el.style.width = `${fanLayout.total}px`;
+        }
     }
 
     cards.forEach((card, i) => {
-        const isTop = i === cards.length - 1;
         let cardEl;
-        
+
         // Integrated Peek Logic (Supports Batch Reveal - Issue 4)
         if (card.isPeeked) {
             const peekedCard = { ...card, faceUp: true };
@@ -586,12 +703,10 @@ function renderPile(el, cards, cascade = false) {
             cardEl = createCardEl(card, cascade ? i : 0);
         }
 
-        if (cascade && i > 0) {
-            const pileId = el.id;
-            if (pileId === 'tableau-0') cardEl.style.marginTop = `-${overlap}px`; // North (fans up)
-            if (pileId === 'tableau-1') cardEl.style.marginTop = `${overlap}px`;  // South (fans down)
-            if (pileId === 'tableau-2') cardEl.style.marginLeft = `${overlap}px`; // East (fans right)
-            if (pileId === 'tableau-3') cardEl.style.marginLeft = `-${overlap}px`; // West (fans left)
+        if (cascade && fanLayout) {
+            const playable = i >= fanLayout.firstPlayableIndex;
+            cardEl.classList.add(playable ? 'tableau-playable' : 'tableau-buried');
+            cardEl.className += playable ? ' tableau-playable' : ' tableau-buried';
         }
 
         if (!cascade && i < cards.length - 1) {
@@ -622,7 +737,10 @@ function renderAll() {
     // Reserves
     for (let i = 0; i < 4; i++) {
         const el = document.getElementById(`reserve-${i}`);
-        el.onclick = () => { game.flipReserve(i); };
+        el.onclick = () => {
+            if (game.isPeekActive) handlePileClick(`reserve-${i}`);
+            else game.flipReserve(i);
+        };
         el.style.cursor = game.tableaus[i].length === 0 && game.reserves[i].length > 0 ? 'pointer' : 'default';
         renderPile(el, game.reserves[i]);
         // Count badge: reserves are face-down, so show how many cards
@@ -639,10 +757,20 @@ function renderAll() {
         el.title = count === 0 ? 'Reserve empty' : `Reserve: ${count} card${count === 1 ? '' : 's'} left`;
     }
 
-    // Tableaus
+    // Tableaus: fan spacing adapts to the playing area, compressing
+    // buried cards first so long piles fit in every direction.
+    const fanSpace = tableauFanSpace();
     for (let i = 0; i < 4; i++) {
         const el = document.getElementById(`tableau-${i}`);
-        renderPile(el, game.tableaus[i], true);
+        const vertical = i < 2;
+        const layout = tableauFanLayout(
+            game.tableaus[i].length,
+            playableTableauCount(game.tableaus[i]),
+            fanSpace.available[i],
+            vertical ? fanSpace.cardHeight : fanSpace.cardWidth,
+            vertical ? fanSpace.cardHeight * 0.3 : fanSpace.cardWidth * 0.4);
+        el.dataset.fanAvailable = fanSpace.available[i].toFixed(2);
+        renderPile(el, game.tableaus[i], true, layout);
     }
 
     // Ace foundation
@@ -675,17 +803,21 @@ function renderAll() {
     document.getElementById('phase-display').textContent =
         game.currentPhase <= 4 ? `Phase: ${game.currentPhase}/4` : 'All Phases Done';
 
-    // Peek count & state
+    // Peek count & state: the button is present, gold and pulsing only
+    // while a peek is alive (fork available, game running, peeks left).
+    // When the fork disappears or the game ends, it disappears too and
+    // any armed peek is cancelled.
+    const peekBtn = document.getElementById('btn-peek');
+    const peekAvailable = game.isPeekAllowed();
+    if (!peekAvailable) game.isPeekActive = false;
     document.getElementById('peek-count').textContent = game.peeksLeft;
-    document.getElementById('btn-peek').classList.toggle('active', game.isPeekActive);
-    document.getElementById('btn-peek').disabled = !game.isPeekAllowed();
-    
-    // Add visual 'Choice' indicator to peek button if it just became active
-    if (!document.getElementById('btn-peek').disabled) {
-        document.getElementById('btn-peek').title = "Strategic Fork Detected: Peek is available.";
-    } else {
-        document.getElementById('btn-peek').title = "No strategic choice required right now.";
-    }
+    peekBtn.disabled = !peekAvailable;
+    peekBtn.classList.toggle('peek-available', peekAvailable);
+    peekBtn.classList.toggle('peek-unavailable', !peekAvailable);
+    peekBtn.classList.toggle('active', peekAvailable && game.isPeekActive);
+    peekBtn.title = peekAvailable
+        ? "Strategic Fork Detected: Peek is available."
+        : "No strategic choice required right now.";
 
     // Seed Display
     const seedDisplay = document.getElementById('seed-display');
@@ -943,9 +1075,12 @@ function bindDragEvents() {
         };
     });
 
-    // Stockpile click to draw
+    // Stockpile click to draw (or to peek, while a peek is armed)
     const stockEl = document.getElementById('stockpile');
-    stockEl.onclick = () => { game.drawCard(); renderAll(); };
+    stockEl.onclick = () => {
+        if (game.isPeekActive) handlePileClick('stockpile');
+        else { game.drawCard(); renderAll(); }
+    };
     stockEl.style.cursor = 'pointer';
 }
 
@@ -1145,13 +1280,20 @@ document.getElementById('btn-undo').onclick = () => { game.undo(); renderAll(); 
 document.getElementById('btn-redo').onclick = () => { game.redo(); renderAll(); };
 document.getElementById('btn-hint').onclick = () => { showHint(); };
 
-// Peek button
+// Peek button: only arms while a peek is actually alive.
 document.getElementById('btn-peek').onclick = () => {
-    if (game.peeksLeft > 0) {
+    if (game.isPeekAllowed()) {
         game.isPeekActive = !game.isPeekActive;
-        renderAll();
+    } else {
+        game.isPeekActive = false;
     }
+    renderAll();
 };
+
+// Tableau fans re-compress when the playing area changes size.
+if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('resize', () => { if (game.hasStarted) renderAll(); });
+}
 
 // Add click listeners to piles for peeking (Direct Integration)
 const piles = [...document.querySelectorAll('.pile'), document.getElementById('stockpile')];
@@ -1190,6 +1332,13 @@ document.getElementById('btn-seed-confirm').onclick = () => {
 };
 
 function handlePileClick(pileId) {
+    // The fork may have disappeared after the peek was armed; a stale
+    // peek never consumes a count.
+    if (!game.isPeekAllowed()) {
+        game.isPeekActive = false;
+        renderAll();
+        return false;
+    }
     let pile = null;
     let isStock = false;
     if (pileId.startsWith('reserve-')) pile = game.reserves[parseInt(pileId.split('-')[1])];
