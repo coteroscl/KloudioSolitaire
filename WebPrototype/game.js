@@ -47,44 +47,6 @@ function shuffle(arr, rng) {
     return arr;
 }
 
-function winnableShuffle(deck, rng) {
-    // 1. Extract all Aces and some 2s to ensure a strong start
-    const aces = deck.filter(c => c.rank === 'A');
-    const twos = deck.filter(c => c.rank === '2');
-    const rest = deck.filter(c => c.rank !== 'A' && c.rank !== '2');
-    
-    shuffle(rest, rng);
-    
-    // 2. We have 4 Tableaus, 8 Foundations (4 Ace, 4 King)
-    // Let's put 4 Aces in the first 4 Tableau spots or early Stockpile
-    const winnableDeck = [];
-    
-    // Deal 4 Aces to the Tableaus initially
-    for (let i = 0; i < 4; i++) {
-        winnableDeck.push(aces.pop());
-    }
-    
-    // Fill the rest of the Tableaus (8 more cards for the 3-per-tableau deal)
-    for (let i = 0; i < 8; i++) {
-        winnableDeck.push(rest.pop());
-    }
-    
-    // Now fill Reserves (40 cards)
-    for (let i = 0; i < 40; i++) {
-        winnableDeck.push(rest.pop());
-    }
-    
-    // Put some Twos and the remaining Aces in the early Stockpile (next 12 cards)
-    for (let i = 0; i < 4; i++) {
-        if (aces.length) winnableDeck.push(aces.pop());
-        if (twos.length) winnableDeck.push(twos.pop());
-    }
-    
-    // Append the rest
-    winnableDeck.push(...aces, ...twos, ...rest);
-    
-    return winnableDeck;
-}
 
 // ---- Game Engine ----
 const game = {
@@ -135,12 +97,12 @@ const game = {
         
         const rng = mulberry32(this.currentSeed);
 
-        // Use the new Winnable Shuffle logic for testing
-        const deck = winnableShuffle(createDeck(2), rng);
+        // Plain random shuffle of the full two-deck shoe: no card is
+        // placed anywhere on purpose, hidden cards included.
+        const deck = shuffle(createDeck(2), rng);
         let idx = 0;
 
-        // Deal tableaus first (3 face-up each): winnableShuffle puts the
-        // 4 Aces and the rest of the tableau cards at the front of the deck
+        // Deal tableaus first (3 face-up each)
         for (let i = 0; i < 4; i++) {
             this.tableaus[i] = deck.slice(idx, idx + 3).map(c => ({ ...c, faceUp: true }));
             idx += 3;
@@ -663,6 +625,18 @@ function renderAll() {
         el.onclick = () => { game.flipReserve(i); };
         el.style.cursor = game.tableaus[i].length === 0 && game.reserves[i].length > 0 ? 'pointer' : 'default';
         renderPile(el, game.reserves[i]);
+        // Count badge: reserves are face-down, so show how many cards
+        // are left (10 down to 0). Prepended so the top card stays the
+        // pile's :last-child for hint highlighting. renderAll runs on
+        // flip/undo/redo/new game, so the count always matches state.
+        const count = game.reserves[i].length;
+        const badge = document.createElement('span');
+        badge.className = 'reserve-count' + (count === 0 ? ' reserve-count-empty' : '');
+        badge.textContent = String(count);
+        el.prepend(badge);
+        el.classList.toggle('reserve-empty', count === 0);
+        el.dataset.count = String(count);
+        el.title = count === 0 ? 'Reserve empty' : `Reserve: ${count} card${count === 1 ? '' : 's'} left`;
     }
 
     // Tableaus

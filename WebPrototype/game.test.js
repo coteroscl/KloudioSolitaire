@@ -1,8 +1,9 @@
 // Regression tests for the two web-prototype bugs fixed Dec 2026:
 //  1. Completed foundation sequences must clear and the pile be reused,
 //     so the game can actually be won.
-//  2. The winnable deal must put the 4 Aces in the tableaus, not bury
-//     them face-down in the reserves.
+//  2. The shuffle must be plain random across every position, hidden
+//     reserve/stockpile cards included (no rigged "winnable" deal:
+//     north tableau used to show the same three Aces every game).
 // Run: node WebPrototype/game.test.js
 'use strict';
 const assert = require('assert');
@@ -10,17 +11,42 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-// Minimal DOM stub so game.js can load outside a browser.
-const el = () => ({
-    classList: { add() {}, remove() {}, toggle() {} },
-    style: {}, dataset: {}, textContent: '', innerHTML: '',
-    disabled: false, value: '', title: '',
-    appendChild() {}, addEventListener() {}, querySelectorAll: () => [],
-});
+// Minimal DOM stub so game.js can load outside a browser. Elements are
+// persistent per id and track children/classes so renderAll output
+// (e.g. reserve count badges) can be asserted.
+const elements = {};
+const el = () => {
+    const e = {
+        children: [], classes: new Set(),
+        style: { setProperty() {} }, dataset: {}, textContent: '',
+        disabled: false, value: '', title: '', className: '', id: '',
+        appendChild(c) { e.children.push(c); },
+        prepend(c) { e.children.unshift(c); },
+        addEventListener() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+    };
+    e.classList = {
+        add: (c) => e.classes.add(c),
+        remove: (c) => e.classes.delete(c),
+        toggle: (c, force) => { if (force) e.classes.add(c); else e.classes.delete(c); },
+        contains: (c) => e.classes.has(c),
+    };
+    let html = '';
+    Object.defineProperty(e, 'innerHTML', {
+        get: () => html,
+        set: (v) => { html = v; if (v === '') e.children = []; },
+    });
+    return e;
+};
 const sandbox = {
     console, setTimeout: () => {},
     document: {
-        getElementById: (id) => (id === 'theme-selector' ? null : el()),
+        getElementById: (id) => {
+            if (id === 'theme-selector') return null;
+            if (!elements[id]) { elements[id] = el(); elements[id].id = id; }
+            return elements[id];
+        },
         querySelectorAll: () => [],
         createElement: el,
         body: el(),
@@ -28,25 +54,29 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 const src = fs.readFileSync(path.join(__dirname, 'game.js'), 'utf8');
-vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard;', sandbox);
+vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard; globalThis.__renderAll = renderAll;', sandbox);
 const game = sandbox.__game;
 const makeCard = sandbox.__makeCard;
+const renderAll = sandbox.__renderAll;
 const seq = (suit, ranks) => ranks.map(r => ({ ...makeCard(suit, r, true) }));
 const UP = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const DOWN = [...UP].reverse();
 
-// --- Bug 2: winnable deal places the Aces in the tableaus ---
+// --- Bug 2: plain random deal, correct counts, full shoe ---
 game.startNewGame(42);
 const tableauCards = game.tableaus.flat();
 assert.strictEqual(tableauCards.length, 12, 'tableaus hold 12 cards');
-assert.strictEqual(tableauCards.filter(c => c.rank === 'A').length, 4,
-    'all 4 dealt Aces are in the tableaus');
 assert.ok(tableauCards.every(c => c.faceUp), 'tableau cards are face up');
 assert.strictEqual(game.reserves.flat().length, 40, 'reserves hold 40 cards');
-assert.strictEqual(game.reserves.flat().filter(c => c.rank === 'A').length, 0,
-    'no Aces buried in the reserves');
+assert.ok(game.reserves.flat().every(c => !c.faceUp), 'reserve cards are face down');
 assert.strictEqual(game.stockpile.length, 52, 'stockpile holds the remaining 52');
-console.log('ok - winnable deal: 4 Aces face-up in tableaus, none in reserves');
+const shoe = [...tableauCards, ...game.reserves.flat(), ...game.stockpile];
+assert.strictEqual(shoe.length, 104, 'all 104 cards dealt exactly once');
+const copies = {};
+for (const c of shoe) copies[`${c.rank}-${c.suit}`] = (copies[`${c.rank}-${c.suit}`] || 0) + 1;
+assert.strictEqual(Object.keys(copies).length, 52, '52 distinct rank/suit pairs');
+assert.ok(Object.values(copies).every(n => n === 2), 'each card appears exactly twice (two decks)');
+console.log('ok - random deal: 12 tableau / 40 reserve / 52 stock, full 104-card shoe');
 
 // --- Bug 1a: a completed central sequence clears and the pile is reused ---
 game.startNewGame(42);
@@ -111,5 +141,63 @@ for (const suit of ['hearts', 'diamonds', 'clubs', 'spades']) {
     }
 }
 console.log('ok - all 52 card-face SVG paths resolve to files on disk');
+
+// --- Shuffle is random in every position, hidden cards included ---
+// (Regression: the old rigged deal popped Aces in fixed suit order, so
+// north was A-spades/A-clubs/A-diamonds every game, and nobody could
+// tell whether the hidden cards were shuffled at all. With a plain
+// shuffle each of the 104 dealt positions should hold an Ace about
+// 8/104 of the time, reserves and stockpile included.)
+const DEALS = 2000;
+const aceAtPosition = new Array(104).fill(0);
+const northDeals = new Set();
+let tableauAces = 0, reserveAces = 0, stockAces = 0, aceFreeTableaus = 0;
+for (let seed = 1; seed <= DEALS; seed++) {
+    game.startNewGame(seed);
+    const dealt = [...game.tableaus.flat(), ...game.reserves.flat(), ...game.stockpile];
+    dealt.forEach((c, i) => { if (c.rank === 'A') aceAtPosition[i]++; });
+    northDeals.add(game.tableaus[0].map(c => `${c.rank}-${c.suit}`).join(' '));
+    const tA = game.tableaus.flat().filter(c => c.rank === 'A').length;
+    tableauAces += tA;
+    if (tA === 0) aceFreeTableaus++;
+    reserveAces += game.reserves.flat().filter(c => c.rank === 'A').length;
+    stockAces += game.stockpile.filter(c => c.rank === 'A').length;
+}
+const expectedPerPosition = DEALS * 8 / 104; // ~154
+for (let i = 0; i < 104; i++) {
+    assert.ok(aceAtPosition[i] > expectedPerPosition * 0.6 &&
+              aceAtPosition[i] < expectedPerPosition * 1.4,
+        `position ${i} gets its share of Aces (got ${aceAtPosition[i]}, expected ~${Math.round(expectedPerPosition)})`);
+}
+assert.ok(northDeals.size > DEALS * 0.9,
+    `north tableau varies across deals (got ${northDeals.size} distinct in ${DEALS})`);
+assert.ok(aceFreeTableaus > DEALS * 0.2,
+    'tableaus often start with no Ace at all (no rigging)');
+console.log(`ok - shuffle random everywhere: Aces per deal avg tableau ${(tableauAces/DEALS).toFixed(2)} / reserve ${(reserveAces/DEALS).toFixed(2)} / stock ${(stockAces/DEALS).toFixed(2)} (expected 0.92 / 3.08 / 4.00), north ${northDeals.size} distinct in ${DEALS}`);
+
+// --- Reserve count badge reflects state ---
+// (Face-down reserves gave no sign of how many cards were left.)
+const badgeOf = (i) => elements[`reserve-${i}`].children
+    .find(c => String(c.className).includes('reserve-count'));
+game.startNewGame(7);
+renderAll();
+assert.strictEqual(badgeOf(0).textContent, '10', 'reserve badge starts at 10');
+assert.ok(!elements['reserve-0'].classes.has('reserve-empty'), 'full reserve not marked empty');
+game.tableaus[0] = [];
+game.flipReserve(0); // flips one card, re-renders
+assert.strictEqual(game.reserves[0].length, 9, 'flip takes one reserve card');
+assert.strictEqual(badgeOf(0).textContent, '9', 'badge counts down after flip');
+game.undo(); renderAll();
+assert.strictEqual(badgeOf(0).textContent, '10', 'badge restored after undo');
+game.redo(); renderAll();
+assert.strictEqual(badgeOf(0).textContent, '9', 'badge re-applied after redo');
+game.reserves[1] = [];
+renderAll();
+assert.strictEqual(badgeOf(1).textContent, '0', 'empty reserve badge shows 0');
+assert.ok(elements['reserve-1'].classes.has('reserve-empty'), 'empty reserve marked distinctly');
+game.startNewGame(8);
+renderAll();
+assert.strictEqual(badgeOf(1).textContent, '10', 'badge resets on new game');
+console.log('ok - reserve count badge tracks flip/undo/redo/empty/new game');
 
 console.log('\nAll Kloudio web regression tests passed.');

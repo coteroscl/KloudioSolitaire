@@ -247,6 +247,37 @@ body {
     border: 1px dashed rgba(255, 255, 255, 0.2) !important;
 }
 
+/* Reserve count badge: face-down piles show how many cards remain */
+.reserve-count {
+    position: absolute;
+    right: -7px;
+    bottom: -7px;
+    z-index: 300;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.75);
+    border: 1px solid var(--gold);
+    color: var(--gold);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.reserve-count-empty {
+    border-color: rgba(255, 255, 255, 0.35);
+    color: rgba(255, 255, 255, 0.55);
+}
+
+/* Empty reserve: dashed outline so the spent pile stays visible */
+.reserve-pile.reserve-empty {
+    border: 1px dashed rgba(255, 255, 255, 0.35);
+    background: rgba(0, 0, 0, 0.15);
+}
+
 /* ---- Card ---- */
 .card {
     position: absolute;
