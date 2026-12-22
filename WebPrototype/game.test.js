@@ -56,14 +56,12 @@ vm.createContext(sandbox);
 const src = fs.readFileSync(path.join(__dirname, 'game.js'), 'utf8');
 vm.runInContext(src + '\n;globalThis.__game = game; globalThis.__makeCard = makeCard; globalThis.__renderAll = renderAll;' +
     'globalThis.__playableTableauCount = playableTableauCount;' +
-    'globalThis.__tableauFanLayout = tableauFanLayout;' +
-    'globalThis.__allocateTableauSpace = allocateTableauSpace;', sandbox);
+    'globalThis.__tableauFanLayout = tableauFanLayout;', sandbox);
 const game = sandbox.__game;
 const makeCard = sandbox.__makeCard;
 const renderAll = sandbox.__renderAll;
 const playableTableauCount = sandbox.__playableTableauCount;
 const tableauFanLayout = sandbox.__tableauFanLayout;
-const allocateTableauSpace = sandbox.__allocateTableauSpace;
 const seq = (suit, ranks) => ranks.map(r => ({ ...makeCard(suit, r, true) }));
 const UP = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const DOWN = [...UP].reverse();
@@ -229,8 +227,6 @@ assert.ok(allPlayable.total <= 260.01, 'even an all-playable pile fits its bound
 assert.ok(allPlayable.playableStep >= 12, 'playable spacing only shrinks as far as needed');
 const shortLayout = tableauFanLayout(3, 3, 260, 91, 27.3);
 assert.strictEqual(shortLayout.playableStep, 27.3, 'short tableau is not compressed');
-assert.deepStrictEqual([...allocateTableauSpace([473, 146], 520, 91)], [374, 146],
-    'short opposite pile keeps its fan, long pile takes the rest');
 console.log('ok - tableau fan compresses buried cards first and fits its bound');
 
 // Rendered long tableaus in all four directions fit the board and keep
@@ -259,6 +255,79 @@ assert.strictEqual(elements['tableau-2'].dataset.fanPlayableStep, '26.00',
     'west playable cards stay readable while buried cards shrink');
 console.log('ok - long N/W tableaus render compressed within the board');
 
+// --- Central foundation stays still ---
+// The board grid has a fixed center track and equal side tracks, and
+// each tableau compresses inside its own half: changing tableau
+// lengths must not change the space allocated to any pile (that is
+// what used to shift the whole board and move the center).
+const css = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+assert.ok(css.includes('grid-template-columns: minmax(0, 1fr) var(--card-height) minmax(0, 1fr)'),
+    'center column fixed, side columns equal and cannot be forced wider');
+assert.ok(css.includes('grid-template-rows: minmax(0, 1fr) var(--card-height) minmax(0, 1fr)'),
+    'center row fixed, side rows equal and cannot be forced taller');
+for (const anchor of ['#cell-n {', '#cell-s {', '#cell-w {', '#cell-e {',
+                      '#cell-nw {', '#cell-ne {', '#cell-sw {', '#cell-se {']) {
+    assert.ok(css.includes(anchor), `${anchor} anchored toward the center`);
+}
+game.startNewGame(21);
+elements.board.clientWidth = 1280;
+elements.board.clientHeight = 660;
+const fanAvailable = () => [0, 1, 2, 3].map(i => elements[`tableau-${i}`].dataset.fanAvailable);
+game.tableaus = [longCards(), seq('hearts', ['4', '3', '2']), longCards(), seq('clubs', ['4', '3', '2'])];
+renderAll();
+const allocatedLongNorthWest = fanAvailable();
+game.tableaus = [seq('hearts', ['4', '3', '2']), longCards(), seq('clubs', ['4', '3', '2']), longCards()];
+renderAll();
+assert.deepStrictEqual(fanAvailable(), allocatedLongNorthWest,
+    'allocated fan space invariant as tableau lengths swap sides');
+assert.strictEqual(allocatedLongNorthWest[0], allocatedLongNorthWest[1],
+    'north and south get equal halves');
+assert.strictEqual(allocatedLongNorthWest[2], allocatedLongNorthWest[3],
+    'west and east get equal halves');
+for (let i = 0; i < 4; i++) {
+    assert.ok(parseFloat(elements[`tableau-${i}`].dataset.fanTotal) <=
+              parseFloat(elements[`tableau-${i}`].dataset.fanAvailable) + 0.01,
+        `tableau-${i} compresses inside its own half`);
+}
+console.log('ok - central foundation anchored: fan space invariant to tableau lengths');
+
+// --- South tableau shrinks like the others ---
+// (Regression: the south pile did not shrink. Its height:auto rule
+// used a plain #tableau-1 selector, which loses on specificity to
+// "#board #cell-s .pile" and its fixed one-card height, so the fan
+// overflowed a 65px box toward the stockpile instead of compressing
+// inside its half of the board. North had the same latent bug.)
+assert.ok(css.includes('#board #cell-s #tableau-1 {'),
+    'south tableau height rule outranks the fixed pile height');
+assert.ok(css.includes('#board #cell-n #tableau-0 {'),
+    'north tableau height rule outranks the fixed pile height');
+game.startNewGame(31);
+elements.board.clientWidth = 1280;
+elements.board.clientHeight = 660;
+game.tableaus = [seq('hearts', ['4', '3', '2']), longCards(),
+                 seq('clubs', ['4', '3', '2']), seq('clubs', ['4', '3', '2'])];
+renderAll();
+const southEl = elements['tableau-1'];
+assert.strictEqual(southEl.children.length, 15, 'south renders all remaining cards');
+assert.deepStrictEqual(southEl.children.map(c => c.id), game.tableaus[1].map(c => c.id),
+    'south keeps card order');
+assert.ok(parseFloat(southEl.dataset.fanTotal) <= parseFloat(southEl.dataset.fanAvailable) + 0.01,
+    `south fan fits its half (${southEl.dataset.fanTotal} <= ${southEl.dataset.fanAvailable})`);
+assert.strictEqual(southEl.dataset.fanPlayableStep, '27.30',
+    'south playable cards stay readable while buried cards shrink');
+assert.ok(parseFloat(southEl.dataset.fanBuriedStep) < 10,
+    'south buried cards compress hard');
+assert.ok(southEl.children.slice(-4).every(c => c.className.includes('tableau-playable')),
+    'south top sequence marked playable');
+assert.ok(southEl.children.slice(0, -4).every(c => c.className.includes('tableau-buried')),
+    'south buried cards marked for compression');
+// Reserve (65px) + cell gap (1px) + compressed fan must fit the
+// south row half, so nothing reaches the stockpile or moves center.
+const southRow = (660 - 24 - 91 - 2 * 14) / 2;
+assert.ok(65 + 1 + parseFloat(southEl.dataset.fanTotal) <= southRow + 0.01,
+    'south reserve + fan fit their row half');
+console.log('ok - south tableau shrinks: buried compress, playable readable, fits its half');
+
 // --- No peek: covered cards cannot be looked at ---
 // (Peek was removed entirely: no button, no logic, no styles. Reserve
 // and stockpile clicks must do their normal job and nothing else.)
@@ -284,5 +353,102 @@ const stockBefore = game.stockpile.length;
 elements['stockpile'].onclick();
 assert.ok(game.stockpile.length < stockBefore, 'stockpile click draws cards');
 console.log('ok - peek removed entirely; reserve/stockpile clicks work normally');
+
+// --- Stock row shifted 5 card widths left, clamped on screen ---
+// (Stockpile + temporary stacks shift together; the clamp caps the
+// shift so the widest row -- 5 cards + 26px of gaps -- keeps a 12px
+// left margin instead of clipping in narrow windows.)
+assert.ok(css.includes('#stockpile,\n#temp-stacks-container {'),
+    'stockpile and temp stacks shift together');
+assert.ok(css.includes('calc(5 * var(--card-width))'),
+    'stock row shift is 5 card widths');
+assert.ok(css.includes('max(0px, calc(50vw - calc(2.5 * var(--card-width)) - 25px))'),
+    'stock row shift clamped to keep the row on screen');
+// Geometry at desktop size: 1280px window, 65px cards. Widest row
+// is 5*65+26 = 351px, centered left edge (1280-351)/2 = 464.5px;
+// full 325px shift leaves it at 139.5px, well inside the window.
+const stockShift = Math.min(5 * 65, Math.max(0, 1280 / 2 - 2.5 * 65 - 25));
+assert.strictEqual(stockShift, 325, 'full 5-card shift at desktop width');
+assert.ok((1280 - 351) / 2 - stockShift >= 12,
+    'shifted stock row stays inside the left edge');
+console.log('ok - stock row 5 card widths left, clamped on screen');
+
+
+// --- Hints suggest useful moves, not merely legal ones ---
+// (Regression: 3 of hearts on the central foundation, 4 of clubs on
+// the north tableau. Hint blinked both: taking the 3 back off the
+// foundation to cover the 4. Legal, but it frees/reveals nothing and
+// blocks the 4 from going onto a King pile topped by the 5 of clubs.
+// 4 of clubs onto the 3 of hearts is not even legal -- the center
+// builds in suit -- so the blink could only mean the reverse move.)
+const hintState = () => {
+    game.startNewGame(99);
+    game.centralFoundation = [];
+    game.kingFoundations = [[], [], [], []];
+    game.completedPiles = [];
+    game.reserves = [[], [], [], []];
+    // Inert filler so no other move interferes.
+    const filler = () => [...seq('spades', ['2']), ...seq('hearts', ['2'])];
+    game.tableaus = [seq('clubs', ['4']), filler(), filler(), filler()];
+    game.stockpile = [];
+    game.temporaryStacks = [];
+    game.currentPhase = 5; // no draws/consolidation left
+    game.lastMove = null;
+    game.currentHints = [];
+};
+hintState();
+game.centralFoundation = seq('hearts', ['A', '2', '3']);
+assert.ok(!game.canMoveToCenterFoundation(game.tableaus[0][0]),
+    '4 of clubs onto 3 of hearts is illegal (center builds in suit)');
+assert.ok(game.canMoveToTableau([game.centralFoundation[2]], 0),
+    '3 of hearts onto 4 of clubs is legal but pointless');
+assert.strictEqual(game.calculateHints().length, 0,
+    'no hint rather than blinking the pointless foundation-to-tableau move');
+// With cards still to draw, the draw is the hint -- not covering the 4.
+game.stockpile = seq('spades', ['9']);
+game.currentPhase = 1;
+const drawHints = game.calculateHints();
+assert.strictEqual(drawHints.length, 1, 'only the draw is suggested');
+assert.strictEqual(drawHints[0].from, 'stockpile', 'draw suggested over covering the 4 of clubs');
+console.log('ok - hint does not suggest covering 4 of clubs with 3 of hearts');
+
+// Plain foundation progress that frees nothing ranks below drawing:
+// the 4 of clubs may be wanted under a 5 of clubs on a King pile.
+hintState();
+game.centralFoundation = seq('clubs', ['A', '2', '3']);
+game.tableaus[0] = [...seq('spades', ['9']), ...seq('clubs', ['4'])];
+game.stockpile = seq('spades', ['8']);
+game.currentPhase = 1;
+const plainHints = game.calculateHints();
+assert.strictEqual(plainHints[0].from, 'stockpile',
+    'drawing outranks non-freeing foundation progress');
+const plainFoundation = plainHints.find(h => h.from === 'tableau-0' && h.to === 'ace-foundation');
+assert.ok(plainFoundation && plainFoundation.priority === 5,
+    'plain foundation move kept only as a last resort');
+// But the same move emptying the tableau for a reserve flip is top.
+hintState();
+game.centralFoundation = seq('clubs', ['A', '2', '3']);
+game.reserves[0] = seq('diamonds', ['7']);
+const freeingHints = game.calculateHints();
+assert.strictEqual(freeingHints[0].from, 'tableau-0', 'freeing move suggested first');
+assert.strictEqual(freeingHints[0].to, 'ace-foundation', 'freeing move goes to the center');
+assert.strictEqual(freeingHints[0].priority, 1, 'freeing move is top priority');
+// Foundation progress from a temporary stack loses no landing spot.
+hintState();
+game.centralFoundation = seq('clubs', ['A', '2', '3']);
+game.temporaryStacks = [seq('clubs', ['4'])];
+const tempHints = game.calculateHints();
+assert.ok(tempHints.some(h => h.from === 'temp-0' && h.to === 'ace-foundation' && h.priority === 2),
+    'temporary-stack foundation progress ranks high');
+// Foundation-to-tableau is suggested only with an immediate payoff:
+// here the 3 of hearts can then move onto the King pile topped by
+// the 4 of hearts, which it cannot reach directly.
+hintState();
+game.centralFoundation = seq('hearts', ['A', '2', '3']);
+game.kingFoundations[0] = seq('hearts', DOWN.slice(0, 10)); // K..4
+const payoffHints = game.calculateHints();
+assert.ok(payoffHints.some(h => h.from === 'ace-foundation' && h.to === 'tableau-0' && h.priority === 6),
+    'foundation-to-tableau suggested when it reaches the other foundation');
+console.log('ok - hints rank freeing/revealing moves above plain progress');
 
 console.log('\nAll Kloudio web regression tests passed.');

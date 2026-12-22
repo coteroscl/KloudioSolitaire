@@ -79,11 +79,10 @@ function tableauFanLayout(count, playableCount, available, cardExtent, readableS
     let buriedStep = readableStep;
     let playableStep = readableStep;
     let excess = cardExtent + gaps * readableStep - available;
-    // Shrink in stages: buried cards first (ranks may disappear), then
-    // playable spacing only as far as needed to fit the playing area.
+    // Shrink in stages: buried cards first, all the way to nothing
+    // (their ranks may disappear entirely), then playable spacing
+    // only as far as needed to fit the playing area.
     const stages = [
-        { get: () => buriedStep, set: v => { buriedStep = v; }, gaps: buriedGaps, floor: 3 },
-        { get: () => playableStep, set: v => { playableStep = v; }, gaps: playableGaps, floor: 12 },
         { get: () => buriedStep, set: v => { buriedStep = v; }, gaps: buriedGaps, floor: 0 },
         { get: () => playableStep, set: v => { playableStep = v; }, gaps: playableGaps, floor: 0 },
     ];
@@ -97,15 +96,6 @@ function tableauFanLayout(count, playableCount, available, cardExtent, readableS
     }
     const total = cardExtent + buriedGaps * buriedStep + playableGaps * playableStep;
     return { buriedStep, playableStep, total, firstPlayableIndex };
-}
-
-// Split the space shared by two opposite tableaus (N/S or E/W): a short
-// pile keeps its full readable fan and the long one takes the rest.
-function allocateTableauSpace(desired, total, minimum) {
-    if (desired[0] + desired[1] <= total) return [...desired];
-    if (desired[0] <= total / 2) return [desired[0], Math.max(minimum, total - desired[0])];
-    if (desired[1] <= total / 2) return [Math.max(minimum, total - desired[1]), desired[1]];
-    return [Math.max(minimum, total / 2), Math.max(minimum, total / 2)];
 }
 
 function cssPixels(value, fallback) {
@@ -133,23 +123,20 @@ function tableauFanSpace() {
             padY = cssPixels(boardStyle.paddingTop, 18) + cssPixels(boardStyle.paddingBottom, 6);
         }
     }
-    // Board rows: north cell (reserve + tableau), center, south cell.
-    // Board columns: west cell (tableau + reserve), center, east cell.
+    // The board grid has a fixed center track (one card-height wide
+    // and tall) and equal side tracks, so the central foundation
+    // never moves: each tableau gets exactly its own half of the
+    // remaining space and compresses inside it, instead of borrowing
+    // from the opposite pile and shifting the whole board.
+    // Rows: north cell (reserve + tableau), center, south cell.
+    // Columns: west cell (tableau + reserve), center, east cell.
     // The 1px is the reserve/tableau cell gap.
-    const verticalTotal = Math.max(2 * cardHeight,
-        boardHeight - padY - cardHeight - 2 * gap - 2 * (cardWidth + 1));
-    const horizontalTotal = Math.max(2 * cardWidth,
-        boardWidth - padX - cardWidth - 2 * gap - 2 * (cardWidth + 1));
-    const desired = game.tableaus.map((cards, i) => {
-        const vertical = i < 2;
-        const extent = vertical ? cardHeight : cardWidth;
-        const step = vertical ? cardHeight * 0.3 : cardWidth * 0.4;
-        return cards.length ? extent + (cards.length - 1) * step : extent;
-    });
-    const vertical = allocateTableauSpace([desired[0], desired[1]], verticalTotal, cardHeight);
-    const horizontal = allocateTableauSpace([desired[2], desired[3]], horizontalTotal, cardWidth);
+    const verticalEach = Math.max(cardHeight,
+        (boardHeight - padY - cardHeight - 2 * gap - 2 * (cardWidth + 1)) / 2);
+    const horizontalEach = Math.max(cardWidth,
+        (boardWidth - padX - cardHeight - 2 * gap - 2 * (cardWidth + 1)) / 2);
     return { cardWidth, cardHeight,
-             available: [vertical[0], vertical[1], horizontal[0], horizontal[1]] };
+             available: [verticalEach, verticalEach, horizontalEach, horizontalEach] };
 }
 
 
@@ -369,7 +356,8 @@ const game = {
         
         this.checkCompletedFoundations();
 
-        this.lastMove = { from: fromPile, to: toPile, count: cards.length };
+        const pileId = (pile, type) => type === 'ace' ? 'ace-foundation' : `${type}-${pile}`;
+        this.lastMove = { from: pileId(fromPile, fromType), to: pileId(toPile, toType), count: cards.length };
         this.lastMoveTime = Date.now();
         this.currentHints = []; // Clear hints after a move is made
         
@@ -494,137 +482,204 @@ const game = {
     },
 
     calculateHints() {
-        let hints = [];
-        
+        // Hints are ranked by what a move accomplishes, not merely by
+        // legality. A legal move that frees nothing, reveals nothing
+        // and only covers a useful card is not a hint at all: e.g.
+        // taking the 3 of hearts back off the central foundation to
+        // cover a 4 of clubs in a tableau blocks that 4 from going
+        // onto a King pile topped by the 5 of clubs, and gains
+        // nothing. Such moves are filtered out, so "no hint" is an
+        // honest answer instead of blinking a bad move.
+        //
+        // Priority tiers (lower is better; all hints sharing the top
+        // tier blink):
+        //   0  flip a reserve (reveals a covered card)
+        //   1  frees a tableau for a reserve flip, exposes a card
+        //      that can move to a foundation, or completes a sequence
+        //   2  foundation progress from a temporary stack (reveals the
+        //      card beneath / empties the stack, loses no landing
+        //      spot), or emptying a tableau with no reserve left
+        //   3  useful tableau building that reveals a temporary card
+        //      or joins sequences without a lateral shuffle
+        //   4  draw from the stockpile / consolidate for the next phase
+        //   5  plain foundation progress from a tableau top that frees
+        //      nothing and removes a landing spot: shown only when
+        //      there is nothing better, not even a draw, because the
+        //      card may be wanted elsewhere (a 4 of clubs may belong
+        //      under a 5 of clubs on a King pile, not on the center)
+        //   6  foundation card back to a tableau, only when it has an
+        //      immediate payoff (see foundationToTableauPayoff)
+        const hints = [];
+        const seen = new Set();
+        const add = (from, to, count, priority) => {
+            // Never suggest undoing the move just made.
+            if (this.lastMove && this.lastMove.from === to &&
+                this.lastMove.to === from && this.lastMove.count === count) return;
+            const key = `${from}|${to}|${count}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            hints.push({ from, to, count, priority });
+        };
+        const foundationReady = (card) => !!card &&
+            (this.canMoveToCenterFoundation(card) ||
+             [0, 1, 2, 3].some(j => this.canMoveToKingFoundation(card, j)));
+
+        // Reserve flips reveal a covered card: always first.
+        for (let i = 0; i < 4; i++) {
+            if (!this.tableaus[i].length && this.reserves[i].length) {
+                add(`reserve-${i}`, `tableau-${i}`, 1, 0);
+            }
+        }
+
+        // Tableau / temporary top card to a foundation.
+        const foundationHint = (card, from, source) => {
+            const targets = [];
+            if (this.canMoveToCenterFoundation(card)) {
+                targets.push({ to: 'ace-foundation', completes: card.rank === 'K' });
+            }
+            for (let j = 0; j < 4; j++) {
+                if (this.canMoveToKingFoundation(card, j)) {
+                    targets.push({ to: `king-${j}`, completes: card.rank === 'A' });
+                }
+            }
+            for (const { to, completes } of targets) {
+                let priority;
+                if (completes || source.freesReserve || source.exposesFoundationCard) {
+                    priority = 1;
+                } else if (source.fromTemp || source.emptiesTableau) {
+                    priority = 2;
+                } else {
+                    priority = 5; // plain progress, landing spot lost
+                }
+                add(from, to, 1, priority);
+            }
+        };
         for (let i = 0; i < 4; i++) {
             const t = this.tableaus[i];
             if (!t.length) continue;
-            const top = t[t.length - 1];
-            if (this.canMoveToCenterFoundation(top)) {
-                hints.push({ from: `tableau-${i}`, to: 'ace-foundation', count: 1, priority: 1 });
-            }
-            for (let j = 0; j < 4; j++) {
-                if (this.canMoveToKingFoundation(top, j)) {
-                    hints.push({ from: `tableau-${i}`, to: `king-${j}`, count: 1, priority: 2 });
-                }
-            }
+            foundationHint(t[t.length - 1], `tableau-${i}`, {
+                freesReserve: t.length === 1 && this.reserves[i].length > 0,
+                emptiesTableau: t.length === 1,
+                exposesFoundationCard: t.length > 1 && foundationReady(t[t.length - 2]),
+            });
         }
         for (let i = 0; i < this.temporaryStacks.length; i++) {
             const st = this.temporaryStacks[i];
             if (!st.length) continue;
+            foundationHint(st[st.length - 1], `temp-${i}`, { fromTemp: true });
+        }
+
+        // Temporary top card onto a tableau: useful when it reveals
+        // the card beneath or empties the stack. Never park it in an
+        // empty tableau that is waiting for its reserve flip.
+        for (let i = 0; i < this.temporaryStacks.length; i++) {
+            const st = this.temporaryStacks[i];
+            if (!st.length) continue;
             const top = st[st.length - 1];
-            if (this.canMoveToCenterFoundation(top)) {
-                hints.push({ from: `temp-${i}`, to: 'ace-foundation', count: 1, priority: 1 });
-            }
             for (let j = 0; j < 4; j++) {
-                if (this.canMoveToKingFoundation(top, j)) {
-                    hints.push({ from: `temp-${i}`, to: `king-${j}`, count: 1, priority: 2 });
-                }
-                if (this.canMoveToTableau([top], j)) {
-                    hints.push({ from: `temp-${i}`, to: `tableau-${j}`, count: 1, priority: 3 });
-                }
+                if (!this.canMoveToTableau([top], j)) continue;
+                if (!this.tableaus[j].length && this.reserves[j].length) continue;
+                add(`temp-${i}`, `tableau-${j}`, 1, this.tableaus[j].length ? 3 : 5);
             }
         }
 
-        // 2.5 Check foundation-to-tableau moves (Rule 4) - VERY LOW priority
-        if (this.centralFoundation.length > 0) {
-            const top = this.centralFoundation[this.centralFoundation.length - 1];
-            for (let j = 0; j < 4; j++) {
-                if (this.canMoveToTableau([top], j)) {
-                    hints.push({ from: 'ace-foundation', to: `tableau-${j}`, count: 1, priority: 8 });
-                }
-            }
-        }
-        for (let i = 0; i < 4; i++) {
-            const kf = this.kingFoundations[i];
-            if (!kf.length) continue;
-            const top = kf[kf.length - 1];
-            for (let j = 0; j < 4; j++) {
-                if (this.canMoveToTableau([top], j)) {
-                    hints.push({ from: `king-${i}`, to: `tableau-${j}`, count: 1, priority: 8 });
-                }
-            }
-        }
-        
-        // 3. Check tableau-to-tableau moves (including multi-card sequences)
+        // Tableau to tableau, including multi-card sequences.
         for (let i = 0; i < 4; i++) {
             const t = this.tableaus[i];
             if (!t.length) continue;
-            
-            // Start from the largest possible valid sequence
             for (let k = 0; k < t.length; k++) {
                 const subSeq = t.slice(k);
                 if (!this.isValidSequence(subSeq)) continue;
-                
-                // Try moving this valid sequence to any other tableau
                 for (let j = 0; j < 4; j++) {
-                    if (j !== i && this.canMoveToTableau(subSeq, j)) {
-                        // Don't suggest moving an entire pile to an empty pile (pointless loop)
-                        if (k === 0 && this.tableaus[j].length === 0) continue;
-                        
-                        let movePriority = 4;
-                        const newParent = this.tableaus[j].length > 0 ? this.tableaus[j][this.tableaus[j].length - 1] : null;
-
-                        // Loop Prevention: Don't suggest moving back exactly where we just came from
-                        if (this.lastMove && 
-                            this.lastMove.to === `tableau-${i}` && 
-                            this.lastMove.from === `tableau-${j}` && 
-                            this.lastMove.count === subSeq.length) {
-                            continue;
-                        }
-
-                        if (k === 0) {
-                            // Moving an ENTIRE pile exposes the possibility of a reserve flip.
-                            movePriority = 3;
-                        } else {
-                            // Moving a partial pile
-                            const oldParent = t[k - 1];
-                            if (newParent && oldParent.rank === newParent.rank && oldParent.color === newParent.color) {
-                                // Lateral Move Check - Issue 2 Refinement
-                                if (k === 0) {
-                                    movePriority = 5; // Low priority, but keeps space management
-                                } else {
-                                    continue; // Skip pointless partial lateral moves
-                                }
-                            }
-                            
-                            // Check for Foundation Unblocking ("Parking")
-                            if (this.canMoveToCenterFoundation(oldParent) || 
-                                [0, 1, 2, 3].some(idx => this.canMoveToKingFoundation(oldParent, idx))) {
-                                movePriority = 1;
-                            } else {
-                                movePriority = 4;
-                            }
-                        }
-                        
-                        hints.push({ from: `tableau-${i}`, to: `tableau-${j}`, count: subSeq.length, priority: movePriority });
+                    if (j === i || !this.canMoveToTableau(subSeq, j)) continue;
+                    const target = this.tableaus[j];
+                    if (!target.length) {
+                        // Moving a whole pile into an empty space, or
+                        // blocking a reserve flip, accomplishes nothing.
+                        if (k === 0 || this.reserves[j].length) continue;
+                        if (!foundationReady(t[k - 1])) continue;
+                        add(`tableau-${i}`, `tableau-${j}`, subSeq.length, 1);
+                        continue;
                     }
+                    if (k === 0) {
+                        // Whole pile moves: frees this tableau for its
+                        // reserve flip, or at least consolidates.
+                        add(`tableau-${i}`, `tableau-${j}`, subSeq.length,
+                            this.reserves[i].length ? 1 : 3);
+                        continue;
+                    }
+                    const oldParent = t[k - 1];
+                    const newParent = target[target.length - 1];
+                    // Lateral shuffle: same rank and color underneath,
+                    // nothing exposed that was not already available.
+                    if (oldParent.rank === newParent.rank &&
+                        oldParent.color === newParent.color) continue;
+                    add(`tableau-${i}`, `tableau-${j}`, subSeq.length,
+                        foundationReady(oldParent) ? 1 : 3);
                 }
             }
         }
-        
-        // 4. Check if stockpile can still be drawn
-        if (this.stockpile.length > 0 && hints.length === 0) {
-            hints.push({ from: 'stockpile', to: null, count: 1, priority: 5 });
-        }
 
-        // 5. Check for Consolidation (Issue 7)
-        if (this.stockpile.length === 0 && this.temporaryStacks.some(s => s.length > 0)) {
-            // Suggest consolidation if no foundation moves are available
-            if (!hints.some(h => h.priority <= 2)) {
-                hints.push({ from: 'stockpile', to: null, count: 1, priority: 0 });
+        // Foundation top card back onto a tableau: only with an
+        // immediate payoff, never just because it is legal. Covering
+        // a tableau top blocks that card (it may be next onto a King
+        // pile or the center), so the payoff must be real.
+        const foundations = [
+            { id: 'ace-foundation', pile: this.centralFoundation },
+            ...this.kingFoundations.map((pile, i) => ({ id: `king-${i}`, pile })),
+        ];
+        for (const { id, pile } of foundations) {
+            if (!pile.length) continue;
+            const top = pile[pile.length - 1];
+            for (let j = 0; j < 4; j++) {
+                if (!this.canMoveToTableau([top], j)) continue;
+                if (this.foundationToTableauPayoff(top, pile, j)) {
+                    add(id, `tableau-${j}`, 1, 6);
+                }
             }
         }
 
-        // 6. Check if reserves can be flipped
-        for (let i = 0; i < 4; i++) {
-            if (this.tableaus[i].length === 0 && this.reserves[i].length > 0) {
-                hints.push({ from: `reserve-${i}`, to: `tableau-${i}`, count: 1, priority: 0 });
-            }
+        // Drawing reveals new cards, so it outranks plain foundation
+        // progress that frees nothing; consolidation likewise, but
+        // neither pre-empts a genuinely useful move above.
+        if (this.stockpile.length) {
+            add('stockpile', null, 1, 4);
+        } else if (this.currentPhase <= 4 &&
+                   this.temporaryStacks.some(s => s.length)) {
+            add('stockpile', null, 1, 4);
         }
 
         hints.sort((a, b) => a.priority - b.priority);
         return hints;
+    },
+
+    // Would moving a foundation top card onto tableau j immediately
+    // enable something that is not possible now?
+    foundationToTableauPayoff(card, foundationPile, j) {
+        // It can then move on to another foundation (e.g. center to a
+        // King pile via the tableau).
+        const otherFoundation = card.suit && (
+            (foundationPile !== this.centralFoundation &&
+             this.canMoveToCenterFoundation(card)) ||
+            this.kingFoundations.some((kf, idx) =>
+                kf !== foundationPile && this.canMoveToKingFoundation(card, idx)));
+        if (otherFoundation) return true;
+
+        // Exposing the card beneath it on the foundation lets a
+        // visible card move onto that foundation.
+        if (foundationPile.length > 1) {
+            const beneath = foundationPile[foundationPile.length - 2];
+            const visible = [
+                ...this.tableaus.filter(t => t.length).map(t => t[t.length - 1]),
+                ...this.temporaryStacks.filter(s => s.length).map(s => s[s.length - 1]),
+            ];
+            const fits = foundationPile === this.centralFoundation
+                ? (c) => c.suit === beneath.suit && c.rankValue === beneath.rankValue + 1
+                : (c) => c.suit === beneath.suit && c.rankValue === beneath.rankValue - 1;
+            if (visible.some(c => c !== card && fits(c))) return true;
+        }
+
+        return false;
     }
 };
 
@@ -1210,8 +1265,19 @@ function showHint() {
         setTimeout(() => btn.classList.remove('cooldown'), 300);
         return;
     }
-    game.findHint();
+    const hints = game.findHint();
     renderAll();
+    if (!hints.length) {
+        // No useful move to suggest: say so instead of blinking a
+        // legal-but-pointless one.
+        const btn = document.getElementById('btn-hint');
+        const label = btn.querySelector('.btn-label');
+        btn.title = 'No useful move found';
+        if (label) {
+            label.textContent = 'No hint';
+            setTimeout(() => { label.textContent = 'Hint'; }, 1500);
+        }
+    }
 }
 
 // ============================================

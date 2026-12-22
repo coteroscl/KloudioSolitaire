@@ -116,13 +116,16 @@ body {
 #board {
     flex: 1;
     display: grid;
-    /* Content-sized tracks, centered: piles and corner King foundations
-       sit close to the central cross instead of spreading across the
-       whole viewport. Tracks still grow if a tableau fans long. */
-    grid-template-columns: auto auto auto;
-    grid-template-rows: auto auto auto;
-    justify-content: center;
-    align-content: center;
+    /* Fixed center, equal sides: the central foundation never moves.
+       The center column/row are exactly one card tall (the rotated
+       north/south piles set the column width), and the side tracks
+       split the remaining space evenly (minmax(0,...) so a long fan
+       can never force a track wider). Tableaus compress inside
+       their own half instead of pushing the center around, and
+       every cell anchors its piles toward the center, so reserves
+       and corner King foundations stay put too. */
+    grid-template-columns: minmax(0, 1fr) var(--card-height) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) var(--card-height) minmax(0, 1fr);
     gap: 14px;
     padding: 18px 6px 6px;
 }
@@ -170,29 +173,52 @@ body {
 }
 
 
-/* Cardinal cells (Reserves + Tableaus) */
+/* Cardinal cells (Reserves + Tableaus), anchored toward the center:
+   reserves sit at a fixed distance from the central foundation and
+   tableaus fan outward into their own half of the board. */
 #cell-n {
     flex-direction: column-reverse;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
 }
 
 #cell-s {
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
 }
 
 #cell-w {
     flex-direction: row;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
 }
 
 #cell-e {
     flex-direction: row;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
+}
+
+/* Corner King foundations, anchored toward the center as well. */
+#cell-nw {
+    align-items: flex-end;
+    justify-content: flex-end;
+}
+
+#cell-ne {
+    align-items: flex-end;
+    justify-content: flex-start;
+}
+
+#cell-sw {
+    align-items: flex-start;
+    justify-content: flex-end;
+}
+
+#cell-se {
+    align-items: flex-start;
+    justify-content: flex-start;
 }
 
 /* ---- Stock Area ---- */
@@ -209,6 +235,23 @@ body {
 #temp-stacks-container {
     display: flex;
     gap: 6px;
+}
+
+/* Stock row sits 5 card widths left of center, clear of the south
+   tableau. Both children shift together so the stockpile and the
+   temporary stacks keep their spacing, and the full-width bar and
+   the board center do not move. The shift is clamped so the row
+   never clips the left edge: at its widest the row is 5 cards plus
+   26px of gaps, so capping the shift at half the viewport minus
+   half that width minus the 12px side padding keeps it on screen
+   in narrow windows (the full 5-card shift applies at desktop
+   widths). */
+#stockpile,
+#temp-stacks-container {
+    transform: translateX(calc(-1 * min(
+        calc(5 * var(--card-width)),
+        max(0px, calc(50vw - calc(2.5 * var(--card-width)) - 25px))
+    )));
 }
 
 /* ---- Pile (generic drop zone) ---- */
@@ -670,12 +713,16 @@ body {
     z-index: 200 !important;
 }
 
-/* North (Fan UP): visible card is index 2 (top) and grows UP away from center */
-#tableau-0 {
+/* North (Fan UP): visible card is index 2 (top) and grows UP away from center.
+   The selector must outrank "#board #cell-n .pile" above, whose fixed
+   height would otherwise win on specificity and leave the fan
+   overflowing a one-card-tall box instead of shrinking inside it. */
+#board #cell-n #tableau-0 {
     flex-direction: column-reverse !important;
     justify-content: flex-start !important;
     min-height: var(--card-width) !important;
     height: auto !important;
+    flex-shrink: 0;
 }
 
 /* Fan steps come from game.js: buried cards compress first, playable
@@ -691,14 +738,19 @@ body {
 }
 
 /* South (Fan DOWN): visible card is index 2 (bottom).
-   Height must grow with the fan like North (#tableau-0); the fixed
-   pile height from #cell-s .pile made the cards overflow upward
-   over the reserve and downward over the stock area. */
-#tableau-1 {
+   Height must grow with the (compressed) fan like North, and the
+   selector must outrank "#board #cell-s .pile" above: that rule's
+   fixed one-card height won on specificity over a plain #tableau-1
+   rule, so the south pile box never shrank/grew with its fan and
+   the cards simply overflowed it toward the stockpile row.
+   flex-shrink: 0 keeps the box at the fan's real height inside its
+   half of the board; game.js compresses the fan to fit that half. */
+#board #cell-s #tableau-1 {
     flex-direction: column;
     justify-content: flex-start !important;
     min-height: var(--card-width) !important;
     height: auto !important;
+    flex-shrink: 0;
 }
 
 #board #cell-s #tableau-1 .card.tableau-buried+.card {
@@ -891,8 +943,8 @@ body {
     #board {
         flex: 1;
         display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
-        grid-template-rows: 1fr 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) var(--card-height) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) var(--card-height) minmax(0, 1fr);
         gap: 1px;
         padding: 12px 4px 4px;
         max-width: 100%;
